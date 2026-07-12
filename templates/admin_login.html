@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Admin — {{ clinic.name }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+  <main class="section">
+    <div class="container narrow">
+      <h1>Panel del consultorio</h1>
+      {% with messages = get_flashed_messages() %}
+        {% if messages %}
+          {% for message in messages %}
+            <div class="flash">{{ message }}</div>
+          {% endfor %}
+        {% endif %}
+      {% endwith %}
+      <form method="post" class="booking-form">
+        <label>
+          Contraseña
+          <input type="password" name="password" required autofocus>
+        </label>
+        <button type="submit" class="btn btn-primary btn-lg">Entrar</button>
+      </form>
+    </div>
+  </main>
+</body>
+</html>

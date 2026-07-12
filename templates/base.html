@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{{ clinic.name }}{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="{{ url_for('home') }}" class="brand">🦷 {{ clinic.name }}</a>
+      <nav class="main-nav">
+        <a href="{{ url_for('home') }}#servicios">Servicios</a>
+        <a href="{{ url_for('home') }}#contacto">Contacto</a>
+        <a href="{{ url_for('agendar') }}" class="btn btn-primary btn-sm">Agendar cita</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    {% with messages = get_flashed_messages() %}
+      {% if messages %}
+        <div class="container">
+          {% for message in messages %}
+            <div class="flash">{{ message }}</div>
+          {% endfor %}
+        </div>
+      {% endif %}
+    {% endwith %}
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div>
+        <strong>{{ clinic.name }}</strong>
+        <p>{{ clinic.address }}</p>
+      </div>
+      <div>
+        <p>Tel: {{ clinic.phone }}</p>
+        <p>{{ clinic.email }}</p>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

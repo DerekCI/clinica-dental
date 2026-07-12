@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Panel — {{ clinic.name }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <span class="brand">🦷 {{ clinic.name }} — Panel</span>
+      <nav class="main-nav">
+        <a href="{{ url_for('admin_patients') }}">Pacientes</a>
+        <a href="{{ url_for('admin_logout') }}">Cerrar sesión</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="section">
+    <div class="container">
+      {% if not email_configured %}
+      <div class="flash flash-info">
+        El envío de correos de confirmación no está configurado todavía. Las citas se están
+        guardando con normalidad, pero los pacientes no reciben el correo automático. Revisa el README
+        para activarlo.
+      </div>
+      {% endif %}
+      {% if not calendar_configured %}
+      <div class="flash flash-info">
+        La conexión con Google Calendar no está configurada todavía. Las citas se están guardando
+        con normalidad, pero no se crean en el calendario del consultorio. Revisa el README para
+        activarlo.
+      </div>
+      {% endif %}
+
+      <h1>Próximas citas</h1>
+      {% if upcoming %}
+      <div class="table-wrap">
+        <table class="admin-table">
+          <thead>
+            <tr>
+              <th>Fecha</th><th>Hora</th><th>Servicio</th><th>Paciente</th>
+              <th>Contacto</th><th>Notas</th><th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for a in upcoming %}
+            <tr>
+              <td>{{ a.appointment_date }}</td>
+              <td>{{ a.start_time }}</td>
+              <td>{{ a.service_name }}</td>
+              <td><a href="{{ url_for('admin_patient_profile', patient_id=a.patient_id) }}">{{ a.patient_name }}</a></td>
+              <td>{{ a.patient_email }}<br>{{ a.patient_phone }}</td>
+              <td>{{ a.notes }}</td>
+              <td>
+                <form method="post" action="{{ url_for('admin_cancel', appointment_id=a.id) }}"
+                      onsubmit="return confirm('¿Cancelar esta cita?');">
+                  <button type="submit" class="btn btn-sm btn-danger">Cancelar</button>
+                </form>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p>No hay citas próximas.</p>
+      {% endif %}
+
+      <h2>Historial reciente</h2>
+      {% if past %}
+      <div class="table-wrap">
+        <table class="admin-table">
+          <thead>
+            <tr><th>Fecha</th><th>Hora</th><th>Servicio</th><th>Paciente</th></tr>
+          </thead>
+          <tbody>
+            {% for a in past %}
+            <tr>
+              <td>{{ a.appointment_date }}</td>
+              <td>{{ a.start_time }}</td>
+              <td>{{ a.service_name }}</td>
+              <td><a href="{{ url_for('admin_patient_profile', patient_id=a.patient_id) }}">{{ a.patient_name }}</a></td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p>Sin historial todavía.</p>
+      {% endif %}
+    </div>
+  </main>
+</body>
+</html>

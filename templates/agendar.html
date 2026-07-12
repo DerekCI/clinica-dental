@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}Agendar cita — {{ clinic.name }}{% endblock %}
+{% block content %}
+
+<section class="section">
+  <div class="container narrow">
+    <h1>Agenda tu cita</h1>
+    <p class="hero-sub">Elige el servicio, la fecha y la hora que más te convenga.</p>
+
+    <form id="booking-form" class="booking-form">
+      <label>
+        Servicio
+        <select name="servicio" id="servicio" required>
+          <option value="" disabled selected>Selecciona un servicio</option>
+          {% for s in services %}
+          <option value="{{ s.id }}">{{ s.name }} ({{ s.duration_minutes }} min)</option>
+          {% endfor %}
+        </select>
+      </label>
+
+      <label>
+        Fecha
+        <input type="date" name="fecha" id="fecha" min="{{ min_date }}" max="{{ max_date }}" required>
+      </label>
+
+      <div id="slots-wrap" class="slots-wrap hidden">
+        <span class="slots-label">Horarios disponibles</span>
+        <div id="slots" class="slots"></div>
+        <input type="hidden" name="hora" id="hora" required>
+      </div>
+
+      <label>
+        Nombre completo
+        <input type="text" name="nombre" required>
+      </label>
+
+      <label>
+        Correo electrónico
+        <input type="email" name="email" required>
+      </label>
+
+      <label>
+        Teléfono
+        <input type="tel" name="telefono" required>
+      </label>
+
+      <label>
+        Notas (opcional)
+        <textarea name="notas" rows="3" placeholder="Cuéntanos algo que debamos saber antes de tu cita"></textarea>
+      </label>
+
+      <div id="form-error" class="form-error hidden"></div>
+
+      <button type="submit" class="btn btn-primary btn-lg" id="submit-btn" disabled>Confirmar cita</button>
+    </form>
+  </div>
+</section>
+
+<script src="{{ url_for('static', filename='js/agendar.js') }}"></script>
+{% endblock %}

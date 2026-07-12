@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}{{ clinic.name }} — {{ clinic.tagline }}{% endblock %}
+{% block content %}
+
+<section class="hero">
+  <div class="container hero-inner">
+    <div>
+      <h1>{{ clinic.tagline }}</h1>
+      <p class="hero-sub">Agenda tu cita en línea en menos de un minuto, sin llamadas ni esperas.</p>
+      <a href="{{ url_for('agendar') }}" class="btn btn-primary btn-lg">Agendar cita ahora</a>
+    </div>
+  </div>
+</section>
+
+<section id="servicios" class="section">
+  <div class="container">
+    <h2>Nuestros servicios</h2>
+    <div class="cards">
+      {% for s in services %}
+      <div class="card">
+        <h3>{{ s.name }}</h3>
+        <p>{{ s.description }}</p>
+        <span class="badge">{{ s.duration_minutes }} min</span>
+      </div>
+      {% endfor %}
+    </div>
+    <div class="center-cta">
+      <a href="{{ url_for('agendar') }}" class="btn btn-primary">Reservar mi cita</a>
+    </div>
+  </div>
+</section>
+
+<section id="contacto" class="section section-alt">
+  <div class="container two-col">
+    <div>
+      <h2>Horarios</h2>
+      <table class="hours-table">
+        {% for label, value in hours %}
+        <tr><td>{{ label }}</td><td>{{ value }}</td></tr>
+        {% endfor %}
+      </table>
+    </div>
+    <div>
+      <h2>Contacto</h2>
+      <p>📍 {{ clinic.address }}</p>
+      <p>📞 {{ clinic.phone }}</p>
+      <p>✉️ {{ clinic.email }}</p>
+    </div>
+  </div>
+</section>
+
+{% endblock %}

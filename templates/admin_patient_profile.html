@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ patient.name }} — {{ clinic.name }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <span class="brand">🦷 {{ clinic.name }} — Panel</span>
+      <nav class="main-nav">
+        <a href="{{ url_for('admin_patients') }}">Pacientes</a>
+        <a href="{{ url_for('admin_dashboard') }}">Citas</a>
+        <a href="{{ url_for('admin_logout') }}">Cerrar sesión</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="section">
+    <div class="container narrow">
+      <a href="{{ url_for('admin_patients') }}" class="back-link">&larr; Volver a pacientes</a>
+      <h1>{{ patient.name }}</h1>
+      <p class="patient-contact">
+        ✉️ {{ patient.email }} &nbsp;·&nbsp; 📞 {{ patient.phone }}
+      </p>
+
+      <h2>Notas clínicas</h2>
+      <form method="post" action="{{ url_for('admin_add_note', patient_id=patient.id) }}" class="booking-form">
+        <label>
+          Nueva nota
+          <textarea name="note" rows="4" placeholder="Diagnóstico, tratamiento, observaciones..." required></textarea>
+        </label>
+        <button type="submit" class="btn btn-primary">Guardar nota</button>
+      </form>
+
+      {% if notes %}
+      <div class="notes-list">
+        {% for n in notes %}
+        <div class="note-card">
+          <div class="note-date">{{ n.created_at }}</div>
+          <div class="note-text">{{ n.note }}</div>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}
+      <p class="slots-empty">Todavía no hay notas clínicas para este paciente.</p>
+      {% endif %}
+
+      <h2>Historial de citas</h2>
+      {% if appointments %}
+      <div class="table-wrap">
+        <table class="admin-table">
+          <thead>
+            <tr><th>Fecha</th><th>Hora</th><th>Servicio</th><th>Estado</th></tr>
+          </thead>
+          <tbody>
+            {% for a in appointments %}
+            <tr>
+              <td>{{ a.appointment_date }}</td>
+              <td>{{ a.start_time }}</td>
+              <td>{{ a.service_name }}</td>
+              <td>{{ "Cancelada" if a.status == "cancelled" else "Confirmada" }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p>Sin citas registradas.</p>
+      {% endif %}
+    </div>
+  </main>
+</body>
+</html>

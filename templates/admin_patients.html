@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pacientes — {{ clinic.name }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <span class="brand">🦷 {{ clinic.name }} — Panel</span>
+      <nav class="main-nav">
+        <a href="{{ url_for('admin_dashboard') }}">Citas</a>
+        <a href="{{ url_for('admin_logout') }}">Cerrar sesión</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="section">
+    <div class="container">
+      <h1>Pacientes</h1>
+
+      <input type="text" id="patient-search" class="patient-search"
+             placeholder="Buscar por nombre o correo...">
+
+      {% if patients %}
+      <div class="table-wrap">
+        <table class="admin-table" id="patients-table">
+          <thead>
+            <tr><th>Nombre</th><th>Correo</th><th>Teléfono</th></tr>
+          </thead>
+          <tbody>
+            {% for p in patients %}
+            <tr>
+              <td><a href="{{ url_for('admin_patient_profile', patient_id=p.id) }}">{{ p.name }}</a></td>
+              <td>{{ p.email }}</td>
+              <td>{{ p.phone }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p>Todavía no hay pacientes registrados.</p>
+      {% endif %}
+    </div>
+  </main>
+
+  <script>
+    const searchInput = document.getElementById("patient-search");
+    const rows = document.querySelectorAll("#patients-table tbody tr");
+    searchInput.addEventListener("input", () => {
+      const q = searchInput.value.trim().toLowerCase();
+      rows.forEach((row) => {
+        row.style.display = row.textContent.toLowerCase().includes(q) ? "" : "none";
+      });
+    });
+  </script>
+</body>
+</html>
