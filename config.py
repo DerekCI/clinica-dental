@@ -86,6 +86,10 @@ SMTP_USE_TLS = os.environ.get("SMTP_USE_TLS", "true").lower() != "false"
 # el dentista reciba las notificaciones normales de Google Calendar en su
 # celular.
 GOOGLE_SERVICE_ACCOUNT_FILE = os.environ.get("GOOGLE_SERVICE_ACCOUNT_FILE")
+if GOOGLE_SERVICE_ACCOUNT_FILE and not os.path.isabs(GOOGLE_SERVICE_ACCOUNT_FILE):
+    # Resuelve rutas relativas contra la carpeta del proyecto, no contra el
+    # directorio de trabajo desde el que se haya lanzado el servidor.
+    GOOGLE_SERVICE_ACCOUNT_FILE = os.path.join(os.path.dirname(__file__), GOOGLE_SERVICE_ACCOUNT_FILE)
 GOOGLE_CALENDAR_ID = os.environ.get("GOOGLE_CALENDAR_ID")
 GOOGLE_REMINDER_MINUTES = int(os.environ.get("GOOGLE_REMINDER_MINUTES", "60"))
 TIMEZONE = os.environ.get("TIMEZONE", "America/Mexico_City")
