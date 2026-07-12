@@ -27,6 +27,57 @@
         ✉️ {{ patient.email }} &nbsp;·&nbsp; 📞 {{ patient.phone }}
       </p>
 
+      <h2>Historia clínica</h2>
+      <p class="hero-sub">
+        {% if history %}
+        Ya tiene historia clínica digital (expediente {{ history.expediente_number }}).
+        {% else %}
+        Todavía no se ha llenado la historia clínica de este paciente.
+        {% endif %}
+      </p>
+      <div class="center-cta" style="margin: 0 0 32px; text-align: left;">
+        <a href="{{ url_for('admin_clinical_history', patient_id=patient.id) }}" class="btn btn-primary">
+          {{ "Editar historia clínica" if history else "Llenar historia clínica" }}
+        </a>
+        {% if history %}
+        <a href="{{ url_for('admin_clinical_history_pdf', patient_id=patient.id) }}" class="btn btn-sm" target="_blank">
+          Ver PDF
+        </a>
+        {% endif %}
+      </div>
+
+      <h2>Documentos</h2>
+      <p class="hero-sub">
+        Para pacientes de antes de este sitio: sube aquí su historia clínica ya
+        llenada en papel/escaneada en PDF.
+      </p>
+      {% if documents %}
+      <div class="table-wrap" style="margin-bottom: 16px;">
+        <table class="admin-table">
+          <thead><tr><th>Archivo</th><th>Subido</th><th></th></tr></thead>
+          <tbody>
+            {% for d in documents %}
+            <tr>
+              <td>{{ d.original_filename }}</td>
+              <td>{{ d.uploaded_at }}</td>
+              <td><a href="{{ url_for('admin_download_document', document_id=d.id) }}">Descargar</a></td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="slots-empty">Todavía no hay documentos subidos.</p>
+      {% endif %}
+      <form method="post" action="{{ url_for('admin_upload_document', patient_id=patient.id) }}"
+            enctype="multipart/form-data" class="booking-form" style="margin-bottom: 40px;">
+        <label>
+          Subir PDF
+          <input type="file" name="document" accept="application/pdf" required>
+        </label>
+        <button type="submit" class="btn btn-primary btn-sm">Subir documento</button>
+      </form>
+
       <h2>Notas clínicas</h2>
       <form method="post" action="{{ url_for('admin_add_note', patient_id=patient.id) }}" class="booking-form">
         <label>

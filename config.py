@@ -69,6 +69,7 @@ BOOKING_WINDOW_DAYS = 45  # cuántos días a futuro se pueden agendar
 MIN_LEAD_MINUTES = 60     # no permitir agendar con menos de 1 hora de anticipación
 
 DB_PATH = os.path.join(os.path.dirname(__file__), "data", "clinic.db")
+UPLOAD_DIR = os.path.join(os.path.dirname(__file__), "data", "uploads")
 
 SECRET_KEY = os.environ.get("SECRET_KEY", "dev-secret-change-me")
 

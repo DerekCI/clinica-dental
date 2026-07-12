@@ -1,4 +1,7 @@
+import json
 import logging
+import os
+import uuid
 from datetime import datetime, timedelta, date, time
 from functools import wraps
 
@@ -7,13 +10,18 @@ load_dotenv()
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
-from flask import Flask, render_template, request, redirect, url_for, session, jsonify, flash
+from flask import (
+    Flask, render_template, request, redirect, url_for, session, jsonify, flash,
+    Response, send_from_directory,
+)
 from werkzeug.security import check_password_hash, generate_password_hash
+from werkzeug.utils import secure_filename
 
 import config
 import database
 import email_utils
 import calendar_utils
+import clinical_history_pdf
 
 app = Flask(__name__)
 app.secret_key = config.SECRET_KEY
@@ -376,12 +384,16 @@ def admin_patient_profile(patient_id):
             return redirect(url_for("admin_patients"))
         appointments = database.get_appointments_for_patient(conn, patient_id)
         notes = database.get_clinical_notes(conn, patient_id)
+        history = database.get_clinical_history(conn, patient_id)
+        documents = database.list_patient_documents(conn, patient_id)
     return render_template(
         "admin_patient_profile.html",
         clinic=config.CLINIC,
         patient=patient,
         appointments=appointments,
         notes=notes,
+        history=history,
+        documents=documents,
     )
 
 
@@ -397,5 +409,136 @@ def admin_add_note(patient_id):
     return redirect(url_for("admin_patient_profile", patient_id=patient_id))
 
 
+# ---------------------------------------------------------------------------
+# Historia clínica
+# ---------------------------------------------------------------------------
+CLINICAL_HISTORY_FIELDS = [
+    "expediente_number", "age", "occupation", "phone", "emergency_contact",
+    "referred_by", "reason_for_visit", "allergies", "q1_good_health",
+    "q2_hospitalized", "q3_medical_treatment", "anesthesia_reaction",
+    "pregnancy_status", "pregnancy_weeks",
+]
+
+
+@app.route("/admin/pacientes/<int:patient_id>/historia", methods=["GET", "POST"])
+@admin_required
+def admin_clinical_history(patient_id):
+    with database.get_connection() as conn:
+        patient = database.get_patient(conn, patient_id)
+        if not patient:
+            return redirect(url_for("admin_patients"))
+
+        if request.method == "POST":
+            fields = {
+                name: (request.form.get(name, "") or "").strip()
+                for name in CLINICAL_HISTORY_FIELDS
+            }
+            family_history = {
+                row_key: {
+                    col: (request.form.get(f"fh_{row_key}_{col}", "") or "").strip()
+                    for col in ("padre", "madre", "paciente")
+                }
+                for row_key in clinical_history_pdf.FAMILY_HISTORY_ROWS
+            }
+            fields["family_history"] = json.dumps(family_history)
+            database.upsert_clinical_history(conn, patient_id, **fields)
+            flash("Historia clínica guardada.")
+            return redirect(url_for("admin_clinical_history", patient_id=patient_id))
+
+        history = database.get_clinical_history(conn, patient_id)
+        family_history = json.loads(history["family_history"]) if history else {}
+        next_expediente = history["expediente_number"] if history else database.next_expediente_number(conn)
+        treatment_entries = database.list_treatment_entries(conn, patient_id)
+
+    return render_template(
+        "admin_clinical_history.html",
+        clinic=config.CLINIC,
+        patient=patient,
+        history=history,
+        next_expediente=next_expediente,
+        family_rows=clinical_history_pdf.FAMILY_HISTORY_ROWS,
+        family_labels=clinical_history_pdf.FAMILY_HISTORY_LABELS,
+        family_history=family_history,
+        treatment_entries=treatment_entries,
+        today=date.today().isoformat(),
+    )
+
+
+@app.route("/admin/pacientes/<int:patient_id>/historia.pdf")
+@admin_required
+def admin_clinical_history_pdf(patient_id):
+    with database.get_connection() as conn:
+        patient = database.get_patient(conn, patient_id)
+        history = database.get_clinical_history(conn, patient_id)
+        if not patient or not history:
+            flash("Primero guarda la historia clínica para poder generar el PDF.")
+            return redirect(url_for("admin_clinical_history", patient_id=patient_id))
+        treatment_entries = database.list_treatment_entries(conn, patient_id)
+
+    pdf_bytes = clinical_history_pdf.generate(dict(patient), dict(history), treatment_entries)
+    safe_name = secure_filename(patient["name"]) or "paciente"
+    return Response(
+        pdf_bytes,
+        mimetype="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="historia_{safe_name}.pdf"'},
+    )
+
+
+@app.route("/admin/pacientes/<int:patient_id>/tratamientos", methods=["POST"])
+@admin_required
+def admin_add_treatment(patient_id):
+    entry_date = (request.form.get("entry_date") or "").strip()
+    tooth = (request.form.get("tooth") or "").strip()
+    diagnosis = (request.form.get("diagnosis") or "").strip()
+    treatment = (request.form.get("treatment") or "").strip()
+    if entry_date:
+        with database.get_connection() as conn:
+            patient = database.get_patient(conn, patient_id)
+            if patient:
+                database.add_treatment_entry(conn, patient_id, entry_date, tooth, diagnosis, treatment)
+    return redirect(url_for("admin_clinical_history", patient_id=patient_id))
+
+
+# ---------------------------------------------------------------------------
+# Documentos de pacientes (historias clínicas en PDF ya existentes)
+# ---------------------------------------------------------------------------
+@app.route("/admin/pacientes/<int:patient_id>/documentos", methods=["POST"])
+@admin_required
+def admin_upload_document(patient_id):
+    file = request.files.get("document")
+    if not file or not file.filename:
+        flash("Selecciona un archivo PDF.")
+        return redirect(url_for("admin_patient_profile", patient_id=patient_id))
+    if not file.filename.lower().endswith(".pdf"):
+        flash("Solo se permiten archivos PDF.")
+        return redirect(url_for("admin_patient_profile", patient_id=patient_id))
+
+    with database.get_connection() as conn:
+        patient = database.get_patient(conn, patient_id)
+        if not patient:
+            return redirect(url_for("admin_patients"))
+        os.makedirs(config.UPLOAD_DIR, exist_ok=True)
+        stored_name = f"{uuid.uuid4().hex}.pdf"
+        file.save(os.path.join(config.UPLOAD_DIR, stored_name))
+        database.add_patient_document(
+            conn, patient_id, session["doctor_id"], stored_name, file.filename
+        )
+    flash("Documento subido.")
+    return redirect(url_for("admin_patient_profile", patient_id=patient_id))
+
+
+@app.route("/admin/documentos/<int:document_id>")
+@admin_required
+def admin_download_document(document_id):
+    with database.get_connection() as conn:
+        document = database.get_patient_document(conn, document_id)
+    if not document:
+        return redirect(url_for("admin_patients"))
+    return send_from_directory(
+        config.UPLOAD_DIR, document["filename"],
+        as_attachment=True, download_name=document["original_filename"],
+    )
+
+
 if __name__ == "__main__":
-    app.run(debug=True, port=5000)
+    app.run(host="0.0.0.0", debug=True, port=5000)

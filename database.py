@@ -37,6 +37,47 @@ CREATE TABLE IF NOT EXISTS clinical_notes (
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
 
+CREATE TABLE IF NOT EXISTS clinical_histories (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    patient_id INTEGER NOT NULL UNIQUE REFERENCES patients(id) ON DELETE CASCADE,
+    expediente_number TEXT DEFAULT '',
+    age TEXT DEFAULT '',
+    occupation TEXT DEFAULT '',
+    phone TEXT DEFAULT '',
+    emergency_contact TEXT DEFAULT '',
+    referred_by TEXT DEFAULT '',
+    reason_for_visit TEXT DEFAULT '',
+    allergies TEXT DEFAULT '',
+    q1_good_health TEXT DEFAULT '',
+    q2_hospitalized TEXT DEFAULT '',
+    q3_medical_treatment TEXT DEFAULT '',
+    family_history TEXT DEFAULT '{}',
+    anesthesia_reaction TEXT DEFAULT '',
+    pregnancy_status TEXT DEFAULT '',
+    pregnancy_weeks TEXT DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
+CREATE TABLE IF NOT EXISTS treatment_entries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    patient_id INTEGER NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+    entry_date TEXT NOT NULL,
+    tooth TEXT DEFAULT '',
+    diagnosis TEXT DEFAULT '',
+    treatment TEXT DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
+CREATE TABLE IF NOT EXISTS patient_documents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    patient_id INTEGER NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
+    doctor_id INTEGER REFERENCES doctors(id),
+    filename TEXT NOT NULL,
+    original_filename TEXT NOT NULL,
+    uploaded_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
 CREATE TABLE IF NOT EXISTS appointments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     doctor_id INTEGER REFERENCES doctors(id),
@@ -60,6 +101,8 @@ CREATE INDEX IF NOT EXISTS idx_clinical_notes_patient ON clinical_notes (patient
 CREATE INDEX IF NOT EXISTS idx_appointments_date ON appointments (appointment_date, status);
 CREATE INDEX IF NOT EXISTS idx_appointments_patient ON appointments (patient_id);
 CREATE INDEX IF NOT EXISTS idx_appointments_doctor ON appointments (doctor_id);
+CREATE INDEX IF NOT EXISTS idx_treatment_entries_patient ON treatment_entries (patient_id, entry_date);
+CREATE INDEX IF NOT EXISTS idx_patient_documents_patient ON patient_documents (patient_id);
 """
 
 
@@ -268,3 +311,80 @@ def cancel_appointment(conn, appointment_id):
         "UPDATE appointments SET status = 'cancelled' WHERE id = ?",
         (appointment_id,),
     )
+
+
+# ---------------------------------------------------------------------------
+# Historia clínica
+# ---------------------------------------------------------------------------
+def get_clinical_history(conn, patient_id):
+    return conn.execute(
+        "SELECT * FROM clinical_histories WHERE patient_id = ?", (patient_id,)
+    ).fetchone()
+
+
+def next_expediente_number(conn):
+    count = conn.execute("SELECT COUNT(*) AS c FROM clinical_histories").fetchone()["c"]
+    return f"{count + 1:04d}"
+
+
+def upsert_clinical_history(conn, patient_id, **fields):
+    existing = get_clinical_history(conn, patient_id)
+    columns = [
+        "expediente_number", "age", "occupation", "phone", "emergency_contact",
+        "referred_by", "reason_for_visit", "allergies", "q1_good_health",
+        "q2_hospitalized", "q3_medical_treatment", "family_history",
+        "anesthesia_reaction", "pregnancy_status", "pregnancy_weeks",
+    ]
+    values = {col: fields.get(col, "") for col in columns}
+
+    if existing:
+        assignments = ", ".join(f"{col} = ?" for col in columns)
+        conn.execute(
+            f"UPDATE clinical_histories SET {assignments}, "
+            f"updated_at = datetime('now', 'localtime') WHERE patient_id = ?",
+            (*[values[col] for col in columns], patient_id),
+        )
+    else:
+        placeholders = ", ".join("?" for _ in columns)
+        conn.execute(
+            f"INSERT INTO clinical_histories (patient_id, {', '.join(columns)}) "
+            f"VALUES (?, {placeholders})",
+            (patient_id, *[values[col] for col in columns]),
+        )
+
+
+def list_treatment_entries(conn, patient_id):
+    return conn.execute(
+        "SELECT * FROM treatment_entries WHERE patient_id = ? "
+        "ORDER BY entry_date, created_at",
+        (patient_id,),
+    ).fetchall()
+
+
+def add_treatment_entry(conn, patient_id, entry_date, tooth, diagnosis, treatment):
+    conn.execute(
+        "INSERT INTO treatment_entries (patient_id, entry_date, tooth, diagnosis, treatment) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (patient_id, entry_date, tooth, diagnosis, treatment),
+    )
+
+
+def add_patient_document(conn, patient_id, doctor_id, filename, original_filename):
+    conn.execute(
+        "INSERT INTO patient_documents (patient_id, doctor_id, filename, original_filename) "
+        "VALUES (?, ?, ?, ?)",
+        (patient_id, doctor_id, filename, original_filename),
+    )
+
+
+def list_patient_documents(conn, patient_id):
+    return conn.execute(
+        "SELECT * FROM patient_documents WHERE patient_id = ? ORDER BY uploaded_at DESC",
+        (patient_id,),
+    ).fetchall()
+
+
+def get_patient_document(conn, document_id):
+    return conn.execute(
+        "SELECT * FROM patient_documents WHERE id = ?", (document_id,)
+    ).fetchone()

@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Historia clínica de {{ patient.name }} — {{ clinic.name }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <span class="brand">🦷 {{ clinic.name }} — Panel</span>
+      <nav class="main-nav">
+        <a href="{{ url_for('admin_patient_profile', patient_id=patient.id) }}">&larr; {{ patient.name }}</a>
+        <a href="{{ url_for('admin_dashboard') }}">Citas</a>
+        <a href="{{ url_for('admin_logout') }}">Cerrar sesión</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="section">
+    <div class="container narrow">
+      <h1>Historia clínica</h1>
+      <p class="patient-contact">{{ patient.name }} &nbsp;·&nbsp; {{ patient.email }}</p>
+
+      {% with messages = get_flashed_messages() %}
+        {% if messages %}
+          {% for message in messages %}
+            <div class="flash">{{ message }}</div>
+          {% endfor %}
+        {% endif %}
+      {% endwith %}
+
+      {% if history %}
+      <a href="{{ url_for('admin_clinical_history_pdf', patient_id=patient.id) }}" class="btn btn-primary" target="_blank">
+        Ver / descargar PDF
+      </a>
+      {% endif %}
+
+      <form method="post" class="booking-form" style="margin-top:24px;">
+        <label>
+          Expediente
+          <input type="text" name="expediente_number" value="{{ history.expediente_number if history else next_expediente }}">
+        </label>
+
+        <div class="two-col">
+          <label>
+            Edad
+            <input type="text" name="age" value="{{ history.age if history else '' }}">
+          </label>
+          <label>
+            Ocupación
+            <input type="text" name="occupation" value="{{ history.occupation if history else '' }}">
+          </label>
+        </div>
+        <label>
+          Teléfono
+          <input type="text" name="phone" value="{{ history.phone if history else patient.phone }}">
+        </label>
+        <label>
+          En caso de emergencia comunicarse con
+          <input type="text" name="emergency_contact" value="{{ history.emergency_contact if history else '' }}">
+        </label>
+        <label>
+          Referido por
+          <input type="text" name="referred_by" value="{{ history.referred_by if history else '' }}">
+        </label>
+        <label>
+          Motivo de consulta
+          <input type="text" name="reason_for_visit" value="{{ history.reason_for_visit if history else '' }}">
+        </label>
+        <label>
+          Alergias
+          <input type="text" name="allergies" value="{{ history.allergies if history else '' }}">
+        </label>
+
+        <h2>Interrogatorio</h2>
+        <label>
+          1. ¿Se encuentra en buena salud en general?
+          <input type="text" name="q1_good_health" value="{{ history.q1_good_health if history else '' }}">
+        </label>
+        <label>
+          2. ¿Ha estado hospitalizado o padecido una enfermedad grave durante los últimos 5 años?
+          <textarea name="q2_hospitalized" rows="2">{{ history.q2_hospitalized if history else '' }}</textarea>
+        </label>
+        <label>
+          3. ¿Se encuentra bajo tratamiento médico? ¿Para qué?
+          <textarea name="q3_medical_treatment" rows="2">{{ history.q3_medical_treatment if history else '' }}</textarea>
+        </label>
+
+        <h2>Antecedentes patológicos familiares</h2>
+        <div class="table-wrap">
+          <table class="admin-table">
+            <thead>
+              <tr><th></th><th>Padre</th><th>Madre</th><th>Paciente</th></tr>
+            </thead>
+            <tbody>
+              {% for row_key in family_rows %}
+              <tr>
+                <td>{{ family_labels[row_key] }}</td>
+                {% for col in ["padre", "madre", "paciente"] %}
+                <td>
+                  <input type="text" name="fh_{{ row_key }}_{{ col }}"
+                         value="{{ family_history.get(row_key, {}).get(col, '') if family_history else '' }}"
+                         style="width:90px;">
+                </td>
+                {% endfor %}
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+
+        <label>
+          ¿Ha tenido alguna reacción adversa a anestésicos locales?
+          <input type="text" name="anesthesia_reaction" value="{{ history.anesthesia_reaction if history else '' }}">
+        </label>
+
+        <div class="two-col">
+          <label>
+            Embarazo
+            <select name="pregnancy_status">
+              <option value="" {{ "selected" if history and not history.pregnancy_status else "" }}>No aplica</option>
+              <option value="si" {{ "selected" if history and history.pregnancy_status == "si" else "" }}>Sí</option>
+              <option value="no" {{ "selected" if history and history.pregnancy_status == "no" else "" }}>No</option>
+            </select>
+          </label>
+          <label>
+            Semanas
+            <input type="text" name="pregnancy_weeks" value="{{ history.pregnancy_weeks if history else '' }}">
+          </label>
+        </div>
+
+        <button type="submit" class="btn btn-primary btn-lg">Guardar historia clínica</button>
+      </form>
+
+      <h2>Tabla de tratamientos</h2>
+      {% if treatment_entries %}
+      <div class="table-wrap">
+        <table class="admin-table">
+          <thead>
+            <tr><th>Fecha</th><th>Diente</th><th>Diagnóstico</th><th>Tratamiento</th></tr>
+          </thead>
+          <tbody>
+            {% for e in treatment_entries %}
+            <tr>
+              <td>{{ e.entry_date }}</td>
+              <td>{{ e.tooth }}</td>
+              <td>{{ e.diagnosis }}</td>
+              <td>{{ e.treatment }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="slots-empty">Todavía no hay tratamientos registrados.</p>
+      {% endif %}
+
+      <form method="post" action="{{ url_for('admin_add_treatment', patient_id=patient.id) }}" class="booking-form">
+        <div class="two-col">
+          <label>
+            Fecha
+            <input type="date" name="entry_date" value="{{ today }}" required>
+          </label>
+          <label>
+            Diente
+            <input type="text" name="tooth">
+          </label>
+        </div>
+        <label>
+          Diagnóstico
+          <input type="text" name="diagnosis">
+        </label>
+        <label>
+          Tratamiento
+          <input type="text" name="treatment">
+        </label>
+        <button type="submit" class="btn btn-primary">Agregar tratamiento</button>
+      </form>
+    </div>
+  </main>
+</body>
+</html>

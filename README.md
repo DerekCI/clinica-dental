@@ -174,6 +174,32 @@ paciente en cualquier cita, se llega a su ficha con:
 - Notas clínicas (diagnósticos, tratamientos, observaciones) que el dentista
   va agregando; cada una queda con fecha y hora, formando un historial
 - Historial completo de citas (pasadas, próximas y canceladas)
+- Historia clínica formal (ver siguiente sección) y documentos subidos
+
+## Historia clínica
+
+Desde la ficha de cada paciente hay dos formas de tener su historia clínica:
+
+**Pacientes nuevos** — botón "Llenar historia clínica". Abre un formulario
+con los mismos campos que la plantilla en papel de la doctora (datos
+generales, interrogatorio, antecedentes familiares, alergias, reacción a
+anestésicos, embarazo) más una tabla de tratamientos donde se agrega una
+fila (fecha, diente, diagnóstico, tratamiento) en cada visita. El botón
+"Ver / descargar PDF" genera un PDF con el mismo diseño exacto de la
+plantilla original, con los datos ya llenados — se puede imprimir o
+guardar igual que antes.
+
+**Pacientes de antes de este sitio** — sección "Documentos" en la ficha del
+paciente: sube directamente el PDF de su historia clínica ya llenada
+(escaneada), sin necesidad de volver a capturar nada. Se puede descargar
+después desde ahí mismo.
+
+Nota técnica (solo si algún día cambian el diseño de la plantilla en
+papel): el archivo base está en
+[`pdf_templates/historia_clinica.pdf`](pdf_templates/historia_clinica.pdf),
+y las coordenadas donde se escribe cada dato están en
+[`clinical_history_pdf.py`](clinical_history_pdf.py). Si cambia el diseño
+del PDF original, esas coordenadas habría que volver a ajustarlas.
 
 ## Publicar el sitio en internet
 
@@ -192,9 +218,12 @@ clinica-dental/
   database.py         # acceso a SQLite
   email_utils.py       # envío de correo de confirmación
   calendar_utils.py    # integración con Google Calendar
+  clinical_history_pdf.py  # genera el PDF de historia clínica
+  pdf_templates/historia_clinica.pdf  # plantilla original escaneada
   manage.py            # crear/listar cuentas de doctoras (uso desde terminal)
   templates/           # páginas HTML (Jinja2)
   static/               # CSS y JS
   data/clinic.db        # base de datos (se crea sola)
+  data/uploads/          # PDFs de historias clínicas subidas (se crea sola)
   .env.example          # plantilla de variables de entorno
 ```
