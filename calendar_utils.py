@@ -29,6 +29,16 @@ def _get_service():
     return _service
 
 
+def _short_service_name(service_name):
+    """Quita el prefijo 'Consulta de ' para que el título del evento sea más
+    corto, ej. 'Consulta de ortodoncia' -> 'Ortodoncia'."""
+    prefix = "consulta de "
+    if service_name.lower().startswith(prefix):
+        rest = service_name[len(prefix):]
+        return rest[:1].upper() + rest[1:]
+    return service_name
+
+
 def create_event(appointment, calendar_id=None):
     """Crea el evento en el Google Calendar de la doctora y devuelve su id.
     Si no está configurado (ni el servicio en general, ni un calendario para
@@ -51,7 +61,7 @@ def create_event(appointment, calendar_id=None):
             f"{appointment['appointment_date']} {appointment['end_time']}", "%Y-%m-%d %H:%M"
         )
         event = {
-            "summary": f"{appointment['service_name']} — {appointment['patient_name']}",
+            "summary": f"{appointment['patient_name']} - {_short_service_name(appointment['service_name'])}",
             "description": (
                 f"Paciente: {appointment['patient_name']}\n"
                 f"Tel: {appointment['patient_phone']}\n"
