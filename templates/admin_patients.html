@@ -20,7 +20,10 @@
 
   <main class="section">
     <div class="container">
-      <h1>Pacientes</h1>
+      <div class="header-inner" style="padding:0; margin-bottom: 16px;">
+        <h1 style="margin:0;">Pacientes</h1>
+        <a href="{{ url_for('admin_new_patient') }}" class="btn btn-primary btn-sm">+ Agregar paciente</a>
+      </div>
 
       <input type="text" id="patient-search" class="patient-search"
              placeholder="Buscar por nombre o correo...">
@@ -35,8 +38,8 @@
             {% for p in patients %}
             <tr>
               <td><a href="{{ url_for('admin_patient_profile', patient_id=p.id) }}">{{ p.name }}</a></td>
-              <td>{{ p.email }}</td>
-              <td>{{ p.phone }}</td>
+              <td>{{ p.email or "-" }}</td>
+              <td>{{ p.phone or "-" }}</td>
             </tr>
             {% endfor %}
           </tbody>

@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agregar paciente — {{ clinic.name }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <span class="brand">🦷 {{ clinic.name }} — Panel</span>
+      <nav class="main-nav">
+        <a href="{{ url_for('admin_patients') }}">Pacientes</a>
+        <a href="{{ url_for('admin_dashboard') }}">Citas</a>
+        <a href="{{ url_for('admin_logout') }}">Cerrar sesión</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="section">
+    <div class="container narrow">
+      <a href="{{ url_for('admin_patients') }}" class="back-link">&larr; Volver a pacientes</a>
+      <h1>Agregar paciente</h1>
+      <p class="hero-sub">
+        Para pacientes que no se agendan en línea (ej. de antes de este sitio,
+        o sin correo/teléfono). Solo el nombre es obligatorio.
+      </p>
+
+      {% with messages = get_flashed_messages() %}
+        {% if messages %}
+          {% for message in messages %}
+            <div class="flash">{{ message }}</div>
+          {% endfor %}
+        {% endif %}
+      {% endwith %}
+
+      <form method="post" class="booking-form">
+        <label>
+          Nombre completo
+          <input type="text" name="name" required autofocus>
+        </label>
+        <label>
+          Correo (opcional)
+          <input type="email" name="email">
+        </label>
+        <label>
+          Teléfono (opcional)
+          <input type="tel" name="phone">
+        </label>
+        <button type="submit" class="btn btn-primary btn-lg">Guardar paciente</button>
+      </form>
+    </div>
+  </main>
+</body>
+</html>

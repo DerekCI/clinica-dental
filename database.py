@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS doctor_invites (
 CREATE TABLE IF NOT EXISTS patients (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
-    email TEXT NOT NULL UNIQUE,
+    email TEXT UNIQUE,
     phone TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
@@ -121,6 +121,42 @@ def _migrate(conn):
         conn.execute("ALTER TABLE appointments ADD COLUMN google_event_id TEXT")
     if "doctor_id" not in cols:
         conn.execute("ALTER TABLE appointments ADD COLUMN doctor_id INTEGER REFERENCES doctors(id)")
+
+    email_col = next(
+        (row for row in conn.execute("PRAGMA table_info(patients)") if row["name"] == "email"),
+        None,
+    )
+    if email_col and email_col["notnull"]:
+        # Permite pacientes sin correo (ej. capturados a mano por la doctora).
+        # SQLite no soporta quitar NOT NULL con ALTER TABLE, así que se
+        # recrea la tabla conservando todos los datos existentes. Se hace en
+        # una transacción explícita (BEGIN IMMEDIATE) para que sea atómica:
+        # si dos procesos arrancan a la vez (ej. el recargador de Flask),
+        # el segundo espera a que termine el primero en vez de correr la
+        # migración por separado y perder datos a medias.
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            conn.execute("ALTER TABLE patients RENAME TO patients_old")
+            conn.execute(
+                """
+                CREATE TABLE patients (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    email TEXT UNIQUE,
+                    phone TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+                )
+                """
+            )
+            conn.execute(
+                "INSERT INTO patients (id, name, email, phone, created_at) "
+                "SELECT id, name, email, phone, created_at FROM patients_old"
+            )
+            conn.execute("DROP TABLE patients_old")
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
 
 
 @contextmanager
@@ -225,6 +261,18 @@ def get_or_create_patient(conn, name, email, phone):
     cursor = conn.execute(
         "INSERT INTO patients (name, email, phone) VALUES (?, ?, ?)",
         (name, email, phone),
+    )
+    return cursor.lastrowid
+
+
+def email_in_use(conn, email):
+    return conn.execute("SELECT id FROM patients WHERE email = ?", (email,)).fetchone() is not None
+
+
+def create_manual_patient(conn, name, email, phone):
+    cursor = conn.execute(
+        "INSERT INTO patients (name, email, phone) VALUES (?, ?, ?)",
+        (name, email or None, phone or ""),
     )
     return cursor.lastrowid
 

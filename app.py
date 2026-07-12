@@ -375,6 +375,29 @@ def admin_patients():
     return render_template("admin_patients.html", clinic=config.CLINIC, patients=patients)
 
 
+@app.route("/admin/pacientes/nuevo", methods=["GET", "POST"])
+@admin_required
+def admin_new_patient():
+    if request.method == "POST":
+        name = (request.form.get("name") or "").strip()
+        email = (request.form.get("email") or "").strip() or None
+        phone = (request.form.get("phone") or "").strip()
+
+        if not name:
+            flash("El nombre es obligatorio.")
+            return render_template("admin_new_patient.html", clinic=config.CLINIC)
+
+        with database.get_connection() as conn:
+            if email and database.email_in_use(conn, email):
+                flash("Ya existe un paciente con ese correo.")
+                return render_template("admin_new_patient.html", clinic=config.CLINIC)
+            patient_id = database.create_manual_patient(conn, name, email, phone)
+
+        return redirect(url_for("admin_patient_profile", patient_id=patient_id))
+
+    return render_template("admin_new_patient.html", clinic=config.CLINIC)
+
+
 @app.route("/admin/pacientes/<int:patient_id>")
 @admin_required
 def admin_patient_profile(patient_id):

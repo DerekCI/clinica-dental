@@ -24,7 +24,7 @@
       <a href="{{ url_for('admin_patients') }}" class="back-link">&larr; Volver a pacientes</a>
       <h1>{{ patient.name }}</h1>
       <p class="patient-contact">
-        ✉️ {{ patient.email }} &nbsp;·&nbsp; 📞 {{ patient.phone }}
+        ✉️ {{ patient.email or "Sin correo" }} &nbsp;·&nbsp; 📞 {{ patient.phone or "Sin teléfono" }}
       </p>
 
       <h2>Historia clínica</h2>
