@@ -9,6 +9,16 @@
 
     <form id="booking-form" class="booking-form">
       <label>
+        Doctora
+        <select name="doctora" id="doctora" required>
+          <option value="" disabled selected>Selecciona una doctora</option>
+          {% for d in doctors %}
+          <option value="{{ d.id }}">{{ d.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+
+      <label>
         Servicio
         <select name="servicio" id="servicio" required>
           <option value="" disabled selected>Selecciona un servicio</option>

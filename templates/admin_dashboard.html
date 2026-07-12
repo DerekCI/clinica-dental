@@ -9,9 +9,10 @@
 <body>
   <header class="site-header">
     <div class="container header-inner">
-      <span class="brand">🦷 {{ clinic.name }} — Panel</span>
+      <span class="brand">🦷 {{ clinic.name }} — Panel de {{ doctor.name }}</span>
       <nav class="main-nav">
         <a href="{{ url_for('admin_patients') }}">Pacientes</a>
+        <a href="{{ url_for('admin_profile') }}">Mi perfil</a>
         <a href="{{ url_for('admin_logout') }}">Cerrar sesión</a>
       </nav>
     </div>

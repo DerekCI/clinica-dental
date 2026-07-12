@@ -71,7 +71,6 @@ MIN_LEAD_MINUTES = 60     # no permitir agendar con menos de 1 hora de anticipac
 DB_PATH = os.path.join(os.path.dirname(__file__), "data", "clinic.db")
 
 SECRET_KEY = os.environ.get("SECRET_KEY", "dev-secret-change-me")
-ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "admin123")
 
 # --- Configuración de correo (opcional, ver README) ------------------------
 SMTP_HOST = os.environ.get("SMTP_HOST")

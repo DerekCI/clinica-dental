@@ -8,8 +8,9 @@ logger = logging.getLogger("clinica-dental")
 _service = None
 
 
-def is_calendar_configured():
-    return bool(config.GOOGLE_SERVICE_ACCOUNT_FILE and config.GOOGLE_CALENDAR_ID)
+def is_calendar_configured(calendar_id=None):
+    calendar_id = calendar_id or config.GOOGLE_CALENDAR_ID
+    return bool(config.GOOGLE_SERVICE_ACCOUNT_FILE and calendar_id)
 
 
 def _get_service():
@@ -28,11 +29,13 @@ def _get_service():
     return _service
 
 
-def create_event(appointment):
-    """Crea el evento en el Google Calendar del consultorio y devuelve su id.
-    Si Google Calendar no está configurado, solo lo registra en consola para
-    no romper el flujo de agendado."""
-    if not is_calendar_configured():
+def create_event(appointment, calendar_id=None):
+    """Crea el evento en el Google Calendar de la doctora y devuelve su id.
+    Si no está configurado (ni el servicio en general, ni un calendario para
+    esta doctora en particular), solo lo registra en consola para no romper
+    el flujo de agendado."""
+    calendar_id = calendar_id or config.GOOGLE_CALENDAR_ID
+    if not is_calendar_configured(calendar_id):
         logger.info(
             "[Google Calendar no configurado] Se omitió la creación del evento para %s",
             appointment["patient_name"],
@@ -62,22 +65,19 @@ def create_event(appointment):
                 "overrides": [{"method": "popup", "minutes": config.GOOGLE_REMINDER_MINUTES}],
             },
         }
-        created = service.events().insert(
-            calendarId=config.GOOGLE_CALENDAR_ID, body=event
-        ).execute()
+        created = service.events().insert(calendarId=calendar_id, body=event).execute()
         return created.get("id")
     except Exception:
         logger.exception("Fallo al crear el evento en Google Calendar")
         return None
 
 
-def delete_event(event_id):
-    if not is_calendar_configured() or not event_id:
+def delete_event(event_id, calendar_id=None):
+    calendar_id = calendar_id or config.GOOGLE_CALENDAR_ID
+    if not is_calendar_configured(calendar_id) or not event_id:
         return
     try:
         service = _get_service()
-        service.events().delete(
-            calendarId=config.GOOGLE_CALENDAR_ID, eventId=event_id
-        ).execute()
+        service.events().delete(calendarId=calendar_id, eventId=event_id).execute()
     except Exception:
         logger.exception("Fallo al eliminar el evento de Google Calendar")

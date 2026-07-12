@@ -8,6 +8,7 @@ load_dotenv()
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
 from flask import Flask, render_template, request, redirect, url_for, session, jsonify, flash
+from werkzeug.security import check_password_hash, generate_password_hash
 
 import config
 import database
@@ -37,10 +38,10 @@ def add_minutes(t, minutes):
     return dt.time()
 
 
-def compute_slots(target_date, duration_minutes):
-    """Devuelve lista de horas de inicio ('HH:MM') disponibles para ese día
-    y esa duración de servicio, respetando horario del negocio, huecos ya
-    ocupados y el tiempo mínimo de anticipación."""
+def compute_slots(target_date, duration_minutes, doctor_id):
+    """Devuelve lista de horas de inicio ('HH:MM') disponibles para ese día,
+    esa doctora y esa duración de servicio, respetando horario del negocio,
+    huecos ya ocupados en su agenda y el tiempo mínimo de anticipación."""
     weekday = target_date.weekday()
     hours = config.BUSINESS_HOURS.get(weekday)
     if not hours:
@@ -51,7 +52,7 @@ def compute_slots(target_date, duration_minutes):
     earliest_allowed = now + timedelta(minutes=config.MIN_LEAD_MINUTES)
 
     with database.get_connection() as conn:
-        existing = database.get_appointments_for_date(conn, target_date.isoformat())
+        existing = database.get_appointments_for_date(conn, target_date.isoformat(), doctor_id)
 
     slots = []
     cursor = datetime.combine(target_date, open_t)
@@ -95,10 +96,13 @@ def home():
 def agendar():
     today = date.today()
     max_date = today + timedelta(days=config.BOOKING_WINDOW_DAYS)
+    with database.get_connection() as conn:
+        doctors = database.list_doctors(conn)
     return render_template(
         "agendar.html",
         clinic=config.CLINIC,
         services=config.SERVICES,
+        doctors=doctors,
         min_date=today.isoformat(),
         max_date=max_date.isoformat(),
     )
@@ -108,9 +112,12 @@ def agendar():
 def api_disponibilidad():
     date_str = request.args.get("fecha", "")
     service_id = request.args.get("servicio", "")
+    doctor_id_raw = request.args.get("doctora", "")
     service = get_service(service_id)
     if not service:
         return jsonify({"error": "Servicio inválido"}), 400
+    if not doctor_id_raw.isdigit():
+        return jsonify({"error": "Selecciona una doctora"}), 400
     try:
         target_date = date.fromisoformat(date_str)
     except ValueError:
@@ -120,7 +127,7 @@ def api_disponibilidad():
     if target_date < today or target_date > today + timedelta(days=config.BOOKING_WINDOW_DAYS):
         return jsonify({"slots": []})
 
-    slots = compute_slots(target_date, service["duration_minutes"])
+    slots = compute_slots(target_date, service["duration_minutes"], int(doctor_id_raw))
     return jsonify({"slots": slots})
 
 
@@ -128,6 +135,7 @@ def api_disponibilidad():
 def api_crear_cita():
     data = request.get_json(silent=True) or request.form
     service_id = (data.get("servicio") or "").strip()
+    doctor_id_raw = (data.get("doctora") or "").strip()
     date_str = (data.get("fecha") or "").strip()
     start_time_str = (data.get("hora") or "").strip()
     name = (data.get("nombre") or "").strip()
@@ -138,8 +146,15 @@ def api_crear_cita():
     service = get_service(service_id)
     if not service:
         return jsonify({"error": "Selecciona un servicio válido."}), 400
+    if not doctor_id_raw.isdigit():
+        return jsonify({"error": "Selecciona una doctora."}), 400
     if not name or not email or not phone:
         return jsonify({"error": "Completa nombre, correo y teléfono."}), 400
+
+    with database.get_connection() as conn:
+        doctor = database.get_doctor(conn, int(doctor_id_raw))
+    if not doctor:
+        return jsonify({"error": "Doctora inválida."}), 400
 
     try:
         target_date = date.fromisoformat(date_str)
@@ -154,7 +169,7 @@ def api_crear_cita():
     end_time = add_minutes(start_time, service["duration_minutes"])
     start_str, end_str = start_time.strftime("%H:%M"), end_time.strftime("%H:%M")
 
-    valid_slots = compute_slots(target_date, service["duration_minutes"])
+    valid_slots = compute_slots(target_date, service["duration_minutes"], doctor["id"])
     if start_str not in valid_slots:
         return jsonify({"error": "Ese horario ya no está disponible. Elige otro."}), 409
 
@@ -173,6 +188,7 @@ def api_crear_cita():
         patient_id = database.get_or_create_patient(conn, name, email, phone)
         appointment_id = database.create_appointment(
             conn,
+            doctor_id=doctor["id"],
             patient_id=patient_id,
             patient_name=name,
             patient_email=email,
@@ -184,7 +200,7 @@ def api_crear_cita():
             end_time=end_str,
             notes=notes,
         )
-        event_id = calendar_utils.create_event(appointment)
+        event_id = calendar_utils.create_event(appointment, doctor["google_calendar_id"])
         if event_id:
             database.set_google_event_id(conn, appointment_id, event_id)
 
@@ -199,6 +215,7 @@ def confirmacion():
         "confirmacion.html",
         clinic=config.CLINIC,
         servicio=request.args.get("servicio", ""),
+        doctora=request.args.get("doctora", ""),
         fecha=request.args.get("fecha", ""),
         hora=request.args.get("hora", ""),
     )
@@ -210,7 +227,7 @@ def confirmacion():
 def admin_required(view):
     @wraps(view)
     def wrapped(*args, **kwargs):
-        if not session.get("is_admin"):
+        if not session.get("doctor_id"):
             return redirect(url_for("admin_login"))
         return view(*args, **kwargs)
     return wrapped
@@ -219,17 +236,61 @@ def admin_required(view):
 @app.route("/admin/login", methods=["GET", "POST"])
 def admin_login():
     if request.method == "POST":
+        email = (request.form.get("email") or "").strip().lower()
         password = request.form.get("password", "")
-        if password == config.ADMIN_PASSWORD:
-            session["is_admin"] = True
+        with database.get_connection() as conn:
+            doctor = database.get_doctor_by_email(conn, email)
+        if doctor and check_password_hash(doctor["password_hash"], password):
+            session["doctor_id"] = doctor["id"]
             return redirect(url_for("admin_dashboard"))
-        flash("Contraseña incorrecta.")
+        flash("Correo o contraseña incorrectos.")
     return render_template("admin_login.html", clinic=config.CLINIC)
+
+
+@app.route("/admin/invitacion/<token>", methods=["GET", "POST"])
+def doctor_signup(token):
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with database.get_connection() as conn:
+        invite = database.get_invite(conn, token)
+
+    if not invite or invite["used_at"] or invite["expires_at"] < now_str:
+        return render_template("invite_invalid.html", clinic=config.CLINIC)
+
+    if request.method == "POST":
+        name = (request.form.get("name") or "").strip()
+        email = (request.form.get("email") or "").strip().lower()
+        password = request.form.get("password", "")
+        confirm = request.form.get("confirm_password", "")
+
+        error = None
+        if not name or not email:
+            error = "Nombre y correo son obligatorios."
+        elif len(password) < 6:
+            error = "La contraseña debe tener al menos 6 caracteres."
+        elif password != confirm:
+            error = "Las contraseñas no coinciden."
+
+        with database.get_connection() as conn:
+            if not error and database.get_doctor_by_email(conn, email):
+                error = "Ya existe una cuenta con ese correo."
+
+        if error:
+            flash(error)
+            return render_template("doctor_signup.html", clinic=config.CLINIC)
+
+        with database.get_connection() as conn:
+            doctor_id = database.create_doctor(conn, name, email, generate_password_hash(password))
+            database.mark_invite_used(conn, token)
+
+        session["doctor_id"] = doctor_id
+        return redirect(url_for("admin_dashboard"))
+
+    return render_template("doctor_signup.html", clinic=config.CLINIC)
 
 
 @app.route("/admin/logout")
 def admin_logout():
-    session.pop("is_admin", None)
+    session.pop("doctor_id", None)
     return redirect(url_for("admin_login"))
 
 
@@ -237,15 +298,17 @@ def admin_logout():
 @admin_required
 def admin_dashboard():
     with database.get_connection() as conn:
-        upcoming = database.get_upcoming_appointments(conn)
-        past = database.get_past_appointments(conn)
+        doctor = database.get_doctor(conn, session["doctor_id"])
+        upcoming = database.get_upcoming_appointments(conn, doctor["id"])
+        past = database.get_past_appointments(conn, doctor["id"])
     return render_template(
         "admin_dashboard.html",
         clinic=config.CLINIC,
+        doctor=doctor,
         upcoming=upcoming,
         past=past,
         email_configured=email_utils.is_email_configured(),
-        calendar_configured=calendar_utils.is_calendar_configured(),
+        calendar_configured=calendar_utils.is_calendar_configured(doctor["google_calendar_id"]),
     )
 
 
@@ -254,10 +317,46 @@ def admin_dashboard():
 def admin_cancel(appointment_id):
     with database.get_connection() as conn:
         appointment = database.get_appointment(conn, appointment_id)
+        if not appointment or appointment["doctor_id"] != session["doctor_id"]:
+            return redirect(url_for("admin_dashboard"))
+        doctor = database.get_doctor(conn, session["doctor_id"])
         database.cancel_appointment(conn, appointment_id)
-    if appointment and appointment["google_event_id"]:
-        calendar_utils.delete_event(appointment["google_event_id"])
+    if appointment["google_event_id"]:
+        calendar_utils.delete_event(appointment["google_event_id"], doctor["google_calendar_id"])
     return redirect(url_for("admin_dashboard"))
+
+
+@app.route("/admin/perfil", methods=["GET", "POST"])
+@admin_required
+def admin_profile():
+    with database.get_connection() as conn:
+        doctor = database.get_doctor(conn, session["doctor_id"])
+        if request.method == "POST":
+            action = request.form.get("action")
+            if action == "calendar":
+                calendar_id = (request.form.get("google_calendar_id") or "").strip()
+                database.update_doctor_calendar(conn, doctor["id"], calendar_id or None)
+                flash("Calendario actualizado.")
+            elif action == "password":
+                current = request.form.get("current_password", "")
+                new = request.form.get("new_password", "")
+                confirm = request.form.get("confirm_password", "")
+                if not check_password_hash(doctor["password_hash"], current):
+                    flash("La contraseña actual no es correcta.")
+                elif len(new) < 6:
+                    flash("La nueva contraseña debe tener al menos 6 caracteres.")
+                elif new != confirm:
+                    flash("Las contraseñas nuevas no coinciden.")
+                else:
+                    database.update_doctor_password(conn, doctor["id"], generate_password_hash(new))
+                    flash("Contraseña actualizada.")
+            doctor = database.get_doctor(conn, doctor["id"])
+    return render_template(
+        "admin_profile.html",
+        clinic=config.CLINIC,
+        doctor=doctor,
+        service_account_configured=bool(config.GOOGLE_SERVICE_ACCOUNT_FILE),
+    )
 
 
 @app.route("/admin/pacientes")

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Crear cuenta — {{ clinic.name }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+  <main class="section">
+    <div class="container narrow">
+      <h1>Crea tu cuenta</h1>
+      <p class="hero-sub">
+        Te invitaron a unirte al panel de {{ clinic.name }}. Elige tu correo y
+        contraseña para entrar a tu propio panel de citas.
+      </p>
+      {% with messages = get_flashed_messages() %}
+        {% if messages %}
+          {% for message in messages %}
+            <div class="flash">{{ message }}</div>
+          {% endfor %}
+        {% endif %}
+      {% endwith %}
+      <form method="post" class="booking-form">
+        <label>
+          Nombre completo
+          <input type="text" name="name" required autofocus>
+        </label>
+        <label>
+          Correo (lo usarás para iniciar sesión)
+          <input type="email" name="email" required>
+        </label>
+        <label>
+          Contraseña
+          <input type="password" name="password" required minlength="6">
+        </label>
+        <label>
+          Confirmar contraseña
+          <input type="password" name="confirm_password" required minlength="6">
+        </label>
+        <button type="submit" class="btn btn-primary btn-lg">Crear cuenta y entrar</button>
+      </form>
+    </div>
+  </main>
+</body>
+</html>

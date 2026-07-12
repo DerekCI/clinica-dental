@@ -1,4 +1,5 @@
 (function () {
+  const doctoraEl = document.getElementById("doctora");
   const servicioEl = document.getElementById("servicio");
   const fechaEl = document.getElementById("fecha");
   const slotsWrap = document.getElementById("slots-wrap");
@@ -20,7 +21,7 @@
   async function loadSlots() {
     horaEl.value = "";
     submitBtn.disabled = true;
-    if (!servicioEl.value || !fechaEl.value) {
+    if (!doctoraEl.value || !servicioEl.value || !fechaEl.value) {
       slotsWrap.classList.add("hidden");
       return;
     }
@@ -28,7 +29,11 @@
     slotsWrap.classList.remove("hidden");
     slotsEl.innerHTML = "<span class=\"slots-empty\">Cargando horarios...</span>";
 
-    const params = new URLSearchParams({ servicio: servicioEl.value, fecha: fechaEl.value });
+    const params = new URLSearchParams({
+      doctora: doctoraEl.value,
+      servicio: servicioEl.value,
+      fecha: fechaEl.value,
+    });
     const res = await fetch(`/api/disponibilidad?${params.toString()}`);
     const data = await res.json();
 
@@ -59,6 +64,7 @@
     });
   }
 
+  doctoraEl.addEventListener("change", loadSlots);
   servicioEl.addEventListener("change", loadSlots);
   fechaEl.addEventListener("change", loadSlots);
 
@@ -92,8 +98,10 @@
       }
 
       const servicioTexto = servicioEl.options[servicioEl.selectedIndex].text;
+      const doctoraTexto = doctoraEl.options[doctoraEl.selectedIndex].text;
       const params = new URLSearchParams({
         servicio: servicioTexto,
+        doctora: doctoraTexto,
         fecha: fechaEl.value,
         hora: horaEl.value,
       });

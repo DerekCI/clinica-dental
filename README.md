@@ -19,10 +19,58 @@ Abre http://127.0.0.1:5000 en el navegador.
 
 - Página principal: `/`
 - Agendar cita: `/agendar`
-- Panel del dentista: `/admin` (contraseña por defecto: `admin123`)
+- Panel de cada doctora: `/admin`
 
 La base de datos SQLite se crea sola en `data/clinic.db` la primera vez que
-corres la app.
+corres la app. Antes de poder agendar citas necesitas crear al menos una
+cuenta de doctora — ver la siguiente sección.
+
+## Doctoras / cuentas de acceso
+
+Cada doctora tiene su propia cuenta (correo + contraseña) y su propio panel:
+solo ve sus citas, sus horarios de disponibilidad son independientes de los
+de las demás, y puede conectar su propio Google Calendar. Los pacientes
+eligen con cuál doctora quieren su cita al agendar.
+
+### Que cada doctora cree su propia cuenta (recomendado)
+
+Generas un link de invitación de un solo uso (válido 7 días) y se lo mandas
+por WhatsApp o donde prefieras. Ella lo abre y elige su propio correo y
+contraseña — nunca te la comparte a ti.
+
+```powershell
+cd clinica-dental
+.\venv\Scripts\Activate.ps1
+python manage.py invite-doctor
+```
+
+Esto imprime un link como `http://127.0.0.1:5000/admin/invitacion/<token>`.
+Repite el comando una vez por cada doctora (una para tu novia, otra para su
+amiga). El link deja de funcionar en cuanto se usa una vez. Si necesitas ver
+cuáles invitaciones siguen sin usarse:
+
+```powershell
+python manage.py list-invites
+```
+
+### Crear la cuenta tú mismo (alternativa)
+
+Si prefieres poner tú la contraseña en vez de que ella la elija:
+
+```powershell
+python manage.py add-doctor
+```
+
+(la pide de forma oculta en la terminal, no queda escrita en ningún archivo).
+
+Para ver quiénes están registradas:
+
+```powershell
+python manage.py list-doctors
+```
+
+No hay una pantalla pública de registro sin invitación — solo se crean
+cuentas por alguna de las dos formas de arriba.
 
 ## Personalizar la clínica
 
@@ -57,14 +105,18 @@ El panel `/admin` muestra un aviso mientras el correo no esté configurado.
 ## Conectar Google Calendar
 
 Cuando esto está activado, cada cita que se agenda se crea automáticamente
-como evento en el Google Calendar del consultorio, con un recordatorio
-("popup") configurable — así el dentista recibe las notificaciones normales
-de Google Calendar en su celular (a través de la app de Calendar), sin
+en el Google Calendar de la doctora correspondiente, con un recordatorio
+("popup") configurable — así cada una recibe las notificaciones normales de
+Google Calendar en su propio celular (a través de la app de Calendar), sin
 necesitar ningún servicio adicional. Si se cancela una cita desde el panel,
 el evento también se borra del calendario. Sin esto configurado, el sitio
 funciona igual, solo que las citas no aparecen en ningún calendario.
 
-Pasos para activarlo (se hacen una sola vez):
+Esto tiene dos partes: **(A)** una configuración técnica que se hace una
+sola vez para toda la clínica, y **(B)** cada doctora conecta su propio
+calendario desde su perfil, sin volver a tocar Google Cloud.
+
+### A) Configuración única (la haces tú, una sola vez)
 
 1. **Crea un proyecto en Google Cloud**: entra a
    [console.cloud.google.com](https://console.cloud.google.com/), crea un
@@ -81,35 +133,42 @@ Pasos para activarlo (se hacen una sola vez):
    `clinica-dental` (por ejemplo como `service-account.json`). Este archivo
    es sensible, no lo compartas ni lo subas a ningún repositorio público
    (ya está excluido en `.gitignore`).
-5. **Comparte tu calendario con la cuenta de servicio**: abre el archivo
-   `.json` y copia el valor de `"client_email"` (algo como
-   `clinica-dental-calendar@tu-proyecto.iam.gserviceaccount.com`). Luego en
-   [Google Calendar](https://calendar.google.com/) ve a la configuración del
-   calendario que quieras usar (el tuyo o uno nuevo dedicado a la clínica) →
-   "Compartir con determinadas personas" → agrega ese correo con el permiso
-   **"Hacer cambios en los eventos"**.
-6. **Configura las variables de entorno**: copia `.env.example` a `.env` si
+5. **Configura las variables de entorno**: copia `.env.example` a `.env` si
    no lo has hecho, y llena:
    - `GOOGLE_SERVICE_ACCOUNT_FILE`: la ruta al archivo `.json` (ej.
      `./service-account.json`).
-   - `GOOGLE_CALENDAR_ID`: el correo del calendario que compartiste (tu
-     Gmail, o el del calendario dedicado).
    - `TIMEZONE`: la zona horaria de la clínica (por defecto
      `America/Mexico_City`).
-7. Reinicia el servidor (`python app.py`).
+6. Reinicia el servidor (`python app.py`).
 
-El panel `/admin` muestra un aviso mientras esto no esté configurado.
+### B) Cada doctora conecta su calendario (lo hace cada una, desde el panel)
 
-## Panel del dentista
+1. Abre el archivo `.json` de la cuenta de servicio y copia el valor de
+   `"client_email"` (algo como
+   `clinica-dental-calendar@tu-proyecto.iam.gserviceaccount.com`).
+2. En [Google Calendar](https://calendar.google.com/), la doctora va a la
+   configuración de su propio calendario → "Compartir con determinadas
+   personas" → agrega ese correo con el permiso **"Hacer cambios en los
+   eventos"**.
+3. En el panel del sitio, entra a **"Mi perfil"** → pon tu propio correo de
+   Gmail en "Correo de mi Google Calendar" → Guardar.
 
-En `/admin` el dentista puede ver las próximas citas (con datos de contacto y
-notas del paciente) y cancelarlas. La contraseña se controla con la variable
-de entorno `ADMIN_PASSWORD` en `.env` — cámbiala antes de usar el sitio con
-pacientes reales.
+Desde ese momento, toda cita que se le agende a esa doctora se crea en su
+calendario. El panel muestra un aviso mientras a una doctora le falte este
+paso.
+
+## Panel de cada doctora
+
+En `/admin`, cada doctora entra con su propio correo y contraseña (creados
+con `manage.py`, ver arriba) y ve únicamente sus próprias citas, con datos de
+contacto y notas del paciente, y puede cancelarlas. Desde "Mi perfil" puede
+conectar su Google Calendar y cambiar su contraseña.
 
 Cada paciente que se agenda queda registrado automáticamente (identificado
-por su correo). Desde "Pacientes" en el menú del panel, o haciendo clic en el
-nombre de un paciente en cualquier cita, se llega a su ficha con:
+por su correo), compartido entre las doctoras de la clínica — si dos
+doctoras atienden al mismo paciente, ambas ven su ficha e historial. Desde
+"Pacientes" en el menú del panel, o haciendo clic en el nombre de un
+paciente en cualquier cita, se llega a su ficha con:
 
 - Datos de contacto
 - Notas clínicas (diagnósticos, tratamientos, observaciones) que el dentista
@@ -132,6 +191,8 @@ clinica-dental/
   config.py           # datos de la clínica, servicios y horarios
   database.py         # acceso a SQLite
   email_utils.py       # envío de correo de confirmación
+  calendar_utils.py    # integración con Google Calendar
+  manage.py            # crear/listar cuentas de doctoras (uso desde terminal)
   templates/           # páginas HTML (Jinja2)
   static/               # CSS y JS
   data/clinic.db        # base de datos (se crea sola)

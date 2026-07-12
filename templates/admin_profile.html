@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mi perfil — {{ clinic.name }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <span class="brand">🦷 {{ clinic.name }} — Panel de {{ doctor.name }}</span>
+      <nav class="main-nav">
+        <a href="{{ url_for('admin_dashboard') }}">Citas</a>
+        <a href="{{ url_for('admin_patients') }}">Pacientes</a>
+        <a href="{{ url_for('admin_logout') }}">Cerrar sesión</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="section">
+    <div class="container narrow">
+      <h1>Mi perfil</h1>
+      <p class="patient-contact">{{ doctor.name }} &nbsp;·&nbsp; {{ doctor.email }}</p>
+
+      {% with messages = get_flashed_messages() %}
+        {% if messages %}
+          {% for message in messages %}
+            <div class="flash">{{ message }}</div>
+          {% endfor %}
+        {% endif %}
+      {% endwith %}
+
+      <h2>Mi Google Calendar</h2>
+      {% if not service_account_configured %}
+      <p class="slots-empty">
+        La conexión general con Google Calendar todavía no está configurada en el servidor
+        (falta el archivo de cuenta de servicio). Revisa el README para activarla primero.
+      </p>
+      {% else %}
+      <p class="hero-sub">
+        Comparte tu Google Calendar personal con la cuenta de servicio del consultorio (dale
+        permiso de "Hacer cambios en los eventos") y luego pon aquí el correo de ese calendario
+        — normalmente tu propio Gmail. Así, cada cita que se agende contigo se creará en tu
+        calendario y te llegará como notificación normal a tu celular.
+      </p>
+      <form method="post" class="booking-form">
+        <input type="hidden" name="action" value="calendar">
+        <label>
+          Correo de mi Google Calendar
+          <input type="email" name="google_calendar_id" value="{{ doctor.google_calendar_id or '' }}"
+                 placeholder="tu-correo@gmail.com">
+        </label>
+        <button type="submit" class="btn btn-primary">Guardar calendario</button>
+      </form>
+      {% endif %}
+
+      <h2>Cambiar contraseña</h2>
+      <form method="post" class="booking-form">
+        <input type="hidden" name="action" value="password">
+        <label>
+          Contraseña actual
+          <input type="password" name="current_password" required>
+        </label>
+        <label>
+          Nueva contraseña
+          <input type="password" name="new_password" required minlength="6">
+        </label>
+        <label>
+          Confirmar nueva contraseña
+          <input type="password" name="confirm_password" required minlength="6">
+        </label>
+        <button type="submit" class="btn btn-primary">Actualizar contraseña</button>
+      </form>
+    </div>
+  </main>
+</body>
+</html>
