@@ -26,6 +26,9 @@
       <p class="patient-contact">
         ✉️ {{ patient.email or "Sin correo" }} &nbsp;·&nbsp; 📞 {{ patient.phone or "Sin teléfono" }}
       </p>
+      <a href="{{ url_for('admin_new_appointment', patient_id=patient.id) }}" class="btn btn-primary btn-sm">
+        + Agendar cita
+      </a>
 
       <h2>Historia clínica</h2>
       <p class="hero-sub">

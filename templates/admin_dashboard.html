@@ -35,6 +35,10 @@
       </div>
       {% endif %}
 
+      <a href="{{ url_for('admin_checkin') }}" class="btn btn-primary" target="_blank">
+        + Registrar paciente en consultorio
+      </a>
+
       <h1>Próximas citas</h1>
       {% if upcoming %}
       <div class="table-wrap">

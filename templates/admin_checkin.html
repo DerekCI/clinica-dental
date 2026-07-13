@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Registro de paciente — {{ clinic.name }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <span class="brand">🦷 {{ clinic.name }}</span>
+    </div>
+  </header>
+
+  <main class="section">
+    <div class="container narrow">
+      <h1>¡Bienvenido/a!</h1>
+      <p class="hero-sub">
+        Completa tus datos para registrar tu visita de hoy. Tu doctora los
+        revisará en un momento.
+      </p>
+
+      {% with messages = get_flashed_messages() %}
+        {% if messages %}
+          {% for message in messages %}
+            <div class="flash">{{ message }}</div>
+          {% endfor %}
+        {% endif %}
+      {% endwith %}
+
+      <form method="post" class="booking-form">
+        <label>
+          Nombre completo
+          <input type="text" name="nombre" required autofocus>
+        </label>
+        <label>
+          Correo (opcional)
+          <input type="email" name="email">
+        </label>
+        <label>
+          Teléfono (opcional)
+          <input type="tel" name="telefono">
+        </label>
+        <label>
+          ¿A qué vienes hoy?
+          <select name="servicio" required>
+            <option value="" disabled selected>Selecciona una opción</option>
+            {% for s in services %}
+            <option value="{{ s.id }}">{{ s.name }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <button type="submit" class="btn btn-primary btn-lg">Registrar mi visita</button>
+      </form>
+    </div>
+  </main>
+</body>
+</html>

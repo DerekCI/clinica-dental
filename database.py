@@ -1,4 +1,5 @@
 import os
+import re
 import sqlite3
 from contextlib import contextmanager
 
@@ -157,6 +158,49 @@ def _migrate(conn):
         except Exception:
             conn.execute("ROLLBACK")
             raise
+
+    _fix_patients_old_references(conn)
+
+
+def _fix_patients_old_references(conn):
+    """Corrige un efecto secundario de la migración de arriba: al renombrar
+    'patients' a 'patients_old' temporalmente, SQLite reescribe solo las
+    referencias de llave foránea de OTRAS tablas para apuntar a
+    'patients_old' en vez de 'patients'. Si esa tabla temporal ya no existe,
+    cualquier INSERT en las tablas afectadas falla con
+    "no such table: patients_old". Se reconstruyen esas tablas con la
+    referencia corregida, conservando todos los datos."""
+    broken = conn.execute(
+        "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND sql LIKE '%patients_old%'"
+    ).fetchall()
+    if not broken:
+        return
+
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.execute("PRAGMA foreign_keys = OFF")
+        for row in broken:
+            table = row["name"]
+            tmp_table = f"{table}_fix_tmp"
+            fixed_sql = row["sql"].replace("patients_old", "patients")
+            fixed_sql = re.sub(rf"\bTABLE\s+{table}\b", f"TABLE {tmp_table}", fixed_sql, count=1)
+
+            conn.execute(fixed_sql)
+            cols = ", ".join(c["name"] for c in conn.execute(f"PRAGMA table_info({table})"))
+            conn.execute(f"INSERT INTO {tmp_table} ({cols}) SELECT {cols} FROM {table}")
+            conn.execute(f"DROP TABLE {table}")
+            conn.execute(f"ALTER TABLE {tmp_table} RENAME TO {table}")
+            conn.execute(
+                "INSERT OR REPLACE INTO sqlite_sequence (name, seq) "
+                f"VALUES (?, (SELECT COALESCE(MAX(id), 0) FROM {table}))",
+                (table,),
+            )
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
 
 
 @contextmanager

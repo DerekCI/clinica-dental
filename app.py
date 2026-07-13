@@ -440,6 +440,161 @@ def admin_add_note(patient_id):
     return redirect(url_for("admin_patient_profile", patient_id=patient_id))
 
 
+@app.route("/admin/pacientes/<int:patient_id>/citas/nueva", methods=["GET", "POST"])
+@admin_required
+def admin_new_appointment(patient_id):
+    with database.get_connection() as conn:
+        patient = database.get_patient(conn, patient_id)
+        if not patient:
+            return redirect(url_for("admin_patients"))
+        doctor = database.get_doctor(conn, session["doctor_id"])
+
+    if request.method == "POST":
+        service_id = (request.form.get("servicio") or "").strip()
+        date_str = (request.form.get("fecha") or "").strip()
+        start_time_str = (request.form.get("hora") or "").strip()
+        service = get_service(service_id)
+
+        error = None
+        target_date = start_time = None
+        if not service:
+            error = "Selecciona un servicio válido."
+        else:
+            try:
+                target_date = date.fromisoformat(date_str)
+                start_time = parse_hm(start_time_str)
+            except ValueError:
+                error = "Fecha u hora inválida."
+
+        if not error:
+            end_time = add_minutes(start_time, service["duration_minutes"])
+            start_str, end_str = start_time.strftime("%H:%M"), end_time.strftime("%H:%M")
+            valid_slots = compute_slots(target_date, service["duration_minutes"], doctor["id"])
+            if start_str not in valid_slots:
+                error = "Ese horario ya no está disponible. Elige otro."
+
+        if error:
+            flash(error)
+            return redirect(url_for("admin_new_appointment", patient_id=patient_id))
+
+        appointment_data = {
+            "patient_name": patient["name"],
+            "patient_email": patient["email"] or "",
+            "patient_phone": patient["phone"] or "",
+            "service_name": service["name"],
+            "appointment_date": target_date.isoformat(),
+            "start_time": start_str,
+            "end_time": end_str,
+            "notes": "",
+        }
+        with database.get_connection() as conn:
+            appointment_id = database.create_appointment(
+                conn,
+                doctor_id=doctor["id"],
+                patient_id=patient_id,
+                patient_name=patient["name"],
+                patient_email=patient["email"] or "",
+                patient_phone=patient["phone"] or "",
+                service_id=service["id"],
+                service_name=service["name"],
+                appointment_date=target_date.isoformat(),
+                start_time=start_str,
+                end_time=end_str,
+                notes="",
+            )
+            event_id = calendar_utils.create_event(appointment_data, doctor["google_calendar_id"])
+            if event_id:
+                database.set_google_event_id(conn, appointment_id, event_id)
+
+        if appointment_data["patient_email"]:
+            email_utils.send_confirmation_email(appointment_data)
+
+        flash("Cita agendada.")
+        return redirect(url_for("admin_patient_profile", patient_id=patient_id))
+
+    today = date.today()
+    max_date = today + timedelta(days=config.BOOKING_WINDOW_DAYS)
+    return render_template(
+        "admin_new_appointment.html",
+        clinic=config.CLINIC,
+        patient=patient,
+        doctor=doctor,
+        services=config.SERVICES,
+        min_date=today.isoformat(),
+        max_date=max_date.isoformat(),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Registro rápido de paciente nuevo (ej. desde el iPad en el consultorio)
+# ---------------------------------------------------------------------------
+@app.route("/admin/checkin", methods=["GET", "POST"])
+@admin_required
+def admin_checkin():
+    with database.get_connection() as conn:
+        doctor = database.get_doctor(conn, session["doctor_id"])
+
+    if request.method == "POST":
+        name = (request.form.get("nombre") or "").strip()
+        email = (request.form.get("email") or "").strip() or None
+        phone = (request.form.get("telefono") or "").strip()
+        service_id = (request.form.get("servicio") or "").strip()
+        service = get_service(service_id)
+
+        if not name or not service:
+            flash("Completa tu nombre y el servicio.")
+            return redirect(url_for("admin_checkin"))
+
+        now = datetime.now()
+        start_time = now.time().replace(second=0, microsecond=0)
+        end_time = add_minutes(start_time, service["duration_minutes"])
+        start_str, end_str = start_time.strftime("%H:%M"), end_time.strftime("%H:%M")
+
+        appointment_data = {
+            "patient_name": name,
+            "patient_email": email or "",
+            "patient_phone": phone or "",
+            "service_name": service["name"],
+            "appointment_date": now.date().isoformat(),
+            "start_time": start_str,
+            "end_time": end_str,
+            "notes": "",
+        }
+
+        with database.get_connection() as conn:
+            if email:
+                patient_id = database.get_or_create_patient(conn, name, email, phone)
+            else:
+                patient_id = database.create_manual_patient(conn, name, None, phone)
+
+            appointment_id = database.create_appointment(
+                conn,
+                doctor_id=doctor["id"],
+                patient_id=patient_id,
+                patient_name=name,
+                patient_email=email or "",
+                patient_phone=phone or "",
+                service_id=service["id"],
+                service_name=service["name"],
+                appointment_date=now.date().isoformat(),
+                start_time=start_str,
+                end_time=end_str,
+                notes="",
+            )
+            event_id = calendar_utils.create_event(appointment_data, doctor["google_calendar_id"])
+            if event_id:
+                database.set_google_event_id(conn, appointment_id, event_id)
+
+        if email:
+            email_utils.send_confirmation_email(appointment_data)
+
+        return render_template(
+            "admin_checkin_done.html", clinic=config.CLINIC, patient_name=name,
+        )
+
+    return render_template("admin_checkin.html", clinic=config.CLINIC, services=config.SERVICES)
+
+
 # ---------------------------------------------------------------------------
 # Historia clínica
 # ---------------------------------------------------------------------------
