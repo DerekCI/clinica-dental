@@ -58,8 +58,8 @@ a { color: var(--teal); }
 @media (max-width: 640px) {
   .header-inner { flex-wrap: wrap; gap: 10px; padding: 12px 16px; }
   .brand { font-size: 1rem; white-space: nowrap; }
-  .main-nav { gap: 12px; font-size: 0.9rem; }
-  .main-nav a:not(.btn) { display: none; }
+  .main-nav { gap: 10px 14px; font-size: 0.9rem; }
+  .site-header--public .main-nav a:not(.btn) { display: none; }
   .hero { padding: 48px 0; }
   h1 { font-size: 1.7rem; }
 }

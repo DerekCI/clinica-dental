@@ -235,8 +235,16 @@ def confirmacion():
 def admin_required(view):
     @wraps(view)
     def wrapped(*args, **kwargs):
-        if not session.get("doctor_id"):
+        doctor_id = session.get("doctor_id")
+        if not doctor_id:
             return redirect(url_for("admin_login"))
+        with database.get_connection() as conn:
+            if not database.get_doctor(conn, doctor_id):
+                # La cuenta ya no existe (ej. se borró mientras seguía la
+                # sesión abierta en otro dispositivo) — cierra sesión en vez
+                # de tronar más adelante al intentar usar sus datos.
+                session.pop("doctor_id", None)
+                return redirect(url_for("admin_login"))
         return view(*args, **kwargs)
     return wrapped
 
