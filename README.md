@@ -5,7 +5,16 @@ pacientes se agenden solos, y un panel para que el dentista vea/cancele citas.
 
 ## Requisitos
 
-- Python 3.10+ (ya viene con este proyecto un entorno virtual en `venv/`)
+- Python 3.10+
+
+La primera vez en una computadora nueva, crea el entorno virtual e instala
+las dependencias:
+
+```powershell
+cd clinica-dental
+python -m venv venv
+.\venv\Scripts\python.exe -m pip install -r requirements.txt
+```
 
 ## Cómo correrlo
 
@@ -21,9 +30,48 @@ Abre http://127.0.0.1:5000 en el navegador.
 - Agendar cita: `/agendar`
 - Panel de cada doctora: `/admin`
 
-La base de datos SQLite se crea sola en `data/clinic.db` la primera vez que
-corres la app. Antes de poder agendar citas necesitas crear al menos una
-cuenta de doctora — ver la siguiente sección.
+`python app.py` usa el servidor `waitress` (apto para uso real) y es
+accesible desde otros dispositivos de la misma red (ej. el iPad del
+consultorio, en `http://<ip-de-esta-computadora>:5000`). Para desarrollar
+con recarga y mensajes de error detallados, pon `FLASK_DEBUG=1` en `.env`:
+en ese modo el sitio solo se abre desde esta computadora, porque el
+depurador de Flask permite ejecutar código desde el navegador.
+
+La base de datos SQLite se crea sola la primera vez que corres la app (ver
+"Dónde se guardan los datos"). Antes de poder agendar citas necesitas crear
+al menos una cuenta de doctora — ver la siguiente sección.
+
+## Dónde se guardan los datos (y respaldos)
+
+Por defecto todo vive en la carpeta `data/` del proyecto: `clinic.db`
+(doctoras, pacientes, citas, historias clínicas), `uploads/` (PDFs subidos),
+`secret_key` y `backups/`. Se puede mover con `DATA_DIR` en `.env`.
+
+**No la dejes dentro de OneDrive, Dropbox o similares**: SQLite se puede
+corromper si la carpeta se sincroniza mientras la app está escribiendo. En
+Windows se recomienda:
+
+```
+DATA_DIR=%LOCALAPPDATA%/ClinicaDental/data
+```
+
+Para ver dónde están los datos en esta computadora:
+
+```powershell
+python manage.py where
+```
+
+**Respaldos automáticos:** mientras la app está encendida, una vez al día
+se crea un `.zip` con la base de datos y los PDFs en `DATA_DIR/backups`
+(se conservan los últimos 30, configurable con `BACKUP_KEEP`). Para crear uno
+al momento: `python manage.py backup`. Conviene apuntar `BACKUP_DIR` a un
+disco externo u otra ubicación, para no perderlo todo si falla el disco.
+
+Para **restaurar** un respaldo: detén la app, descomprime el `.zip` y copia
+`clinic.db` y `uploads/` a la carpeta de datos.
+
+La clave que firma las sesiones (`SECRET_KEY`) se genera sola, aleatoria, la
+primera vez y se guarda en `DATA_DIR/secret_key`; no hace falta configurarla.
 
 ## Doctoras / cuentas de acceso
 
@@ -72,6 +120,17 @@ python manage.py list-doctors
 No hay una pantalla pública de registro sin invitación — solo se crean
 cuentas por alguna de las dos formas de arriba.
 
+### Horario y días libres de cada doctora
+
+En el panel, **"Mi perfil" → "Mi horario"**, cada doctora marca qué días
+trabaja y de qué hora a qué hora. Mientras no lo guarde, se usa el horario
+general de la clínica (`BUSINESS_HOURS` en `config.py`).
+
+En **"Días libres y vacaciones"** puede bloquear una fecha o un rango de
+fechas: nadie podrá agendar con ella esos días. Si ya tenía citas en esas
+fechas, el panel le avisa cuántas para que las cancele (los pacientes
+reciben un correo al cancelarse).
+
 ## Personalizar la clínica
 
 Todo el contenido (nombre, teléfono, dirección, horarios y servicios) vive en
@@ -86,9 +145,25 @@ Todo el contenido (nombre, teléfono, dirección, horarios y servicios) vive en
   cada cuánto se ofrecen horarios, hasta cuántos días a futuro se puede
   agendar, y el mínimo de anticipación requerido.
 
-## Configurar el correo de confirmación
+## Correos a los pacientes
 
-Por defecto, los correos de confirmación se registran solo en la consola del
+La app manda estos correos al paciente:
+
+- **Confirmación** al agendar, con un enlace a su cita.
+- **Recordatorio** 24 horas antes (configurable con `REMINDER_HOURS_BEFORE`).
+  Si la cita se agenda con menos anticipación, la confirmación cuenta como
+  recordatorio. Los recordatorios se mandan mientras la app esté encendida.
+- **Cambio de horario** cuando el paciente reagenda.
+- **Cancelación** cuando la doctora cancela la cita desde el panel.
+
+Con el enlace de su cita (`/cita/<código>`), el paciente puede ver los
+detalles, **cancelar** o **cambiar la fecha y hora** sin llamar a la
+clínica, mientras la cita no haya pasado. Si la doctora tiene Google
+Calendar conectado, el evento se mueve o se borra automáticamente.
+
+## Configurar el correo
+
+Por defecto, los correos se registran solo en la consola del
 servidor (no se envían de verdad) para que puedas probar todo sin necesitar
 credenciales. El sitio y el guardado de citas funcionan igual sin esto.
 
@@ -203,11 +278,24 @@ del PDF original, esas coordenadas habría que volver a ajustarlas.
 
 ## Publicar el sitio en internet
 
-Este proyecto corre en tu máquina para desarrollo. Para que los pacientes
-puedan agendarse desde fuera de tu red, hay que desplegarlo en un servidor
-(por ejemplo Render, Railway o un VPS) con un servidor WSGI de producción
-(`gunicorn` o `waitress`) en vez de `python app.py`. Avísame cuando quieras
-dar ese paso y te ayudo a configurarlo.
+Para que los pacientes puedan agendarse desde fuera de tu red, hay que
+desplegarlo en un servidor (por ejemplo Render, Railway o un VPS). La app
+ya está lista para eso: `python app.py` usa `waitress`, y todo se configura
+con variables de entorno:
+
+- `PORT`: el puerto que indique el servicio (muchos lo ponen solos).
+- `DATA_DIR`: una carpeta en un **disco persistente** del servidor (en
+  Render/Railway los archivos fuera de un disco persistente se borran en
+  cada despliegue, y con ellos la base de datos).
+- `SITE_BASE_URL`: la dirección pública, ej. `https://www.tuclinica.com`
+  (se usa en los enlaces de los correos y de invitación).
+- `SESSION_COOKIE_SECURE=true`: cuando el sitio se sirva por HTTPS.
+- `TIMEZONE`: zona horaria de la clínica. Los horarios se calculan en esta
+  zona aunque el servidor esté en UTC.
+- `SECRET_KEY`: opcional; si no se pone, se genera y guarda en `DATA_DIR`.
+
+Comando de arranque en el servidor: `python app.py`. Los respaldos y
+recordatorios corren dentro de ese mismo proceso.
 
 ## Estructura del proyecto
 
@@ -216,14 +304,16 @@ clinica-dental/
   app.py              # rutas y lógica de la app
   config.py           # datos de la clínica, servicios y horarios
   database.py         # acceso a SQLite
-  email_utils.py       # envío de correo de confirmación
+  email_utils.py       # correos de confirmación, recordatorio, cambio y cancelación
   calendar_utils.py    # integración con Google Calendar
   clinical_history_pdf.py  # genera el PDF de historia clínica
+  jobs.py              # tareas automáticas: respaldo diario y recordatorios
+  backup.py            # respaldos .zip de la base de datos y PDFs
+  timeutil.py          # fecha/hora en la zona horaria de la clínica
   pdf_templates/historia_clinica.pdf  # plantilla original escaneada
-  manage.py            # crear/listar cuentas de doctoras (uso desde terminal)
+  manage.py            # cuentas de doctoras, respaldos (uso desde terminal)
   templates/           # páginas HTML (Jinja2)
   static/               # CSS y JS
-  data/clinic.db        # base de datos (se crea sola)
-  data/uploads/          # PDFs de historias clínicas subidas (se crea sola)
+  data/                 # base de datos, PDFs subidos y respaldos (o DATA_DIR)
   .env.example          # plantilla de variables de entorno
 ```

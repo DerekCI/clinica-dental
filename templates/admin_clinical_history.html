@@ -38,6 +38,7 @@
       {% endif %}
 
       <form method="post" class="booking-form" style="margin-top:24px;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <label>
           Expediente
           <input type="text" name="expediente_number" value="{{ history.expediente_number if history else next_expediente }}">
@@ -158,6 +159,7 @@
       {% endif %}
 
       <form method="post" action="{{ url_for('admin_add_treatment', patient_id=patient.id) }}" class="booking-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <div class="two-col">
           <label>
             Fecha

@@ -20,6 +20,13 @@
 
   <main class="section">
     <div class="container">
+      {% with messages = get_flashed_messages() %}
+        {% if messages %}
+          {% for message in messages %}
+            <div class="flash">{{ message }}</div>
+          {% endfor %}
+        {% endif %}
+      {% endwith %}
       {% if not email_configured %}
       <div class="flash flash-info">
         El envío de correos de confirmación no está configurado todavía. Las citas se están
@@ -60,7 +67,8 @@
               <td>{{ a.notes }}</td>
               <td>
                 <form method="post" action="{{ url_for('admin_cancel', appointment_id=a.id) }}"
-                      onsubmit="return confirm('¿Cancelar esta cita?');">
+                      onsubmit="return confirm('¿Cancelar esta cita? Si el paciente dejó su correo, se le avisará.');">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                   <button type="submit" class="btn btn-sm btn-danger">Cancelar</button>
                 </form>
               </td>

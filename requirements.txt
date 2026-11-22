@@ -3,3 +3,5 @@ python-dotenv==1.0.1
 google-api-python-client==2.149.0
 google-auth==2.35.0
 PyMuPDF==1.28.0
+waitress==3.0.2
+tzdata==2026.6

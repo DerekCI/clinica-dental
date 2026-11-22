@@ -1,6 +1,8 @@
+import hmac
 import json
 import logging
 import os
+import secrets
 import uuid
 from datetime import datetime, timedelta, date, time
 from functools import wraps
@@ -22,11 +24,62 @@ import database
 import email_utils
 import calendar_utils
 import clinical_history_pdf
+import jobs
+import timeutil
 
 app = Flask(__name__)
 app.secret_key = config.SECRET_KEY
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=config.SESSION_COOKIE_SECURE,
+    MAX_CONTENT_LENGTH=20 * 1024 * 1024,  # PDFs de hasta 20 MB
+)
 
 database.init_db()
+
+WEEKDAY_LABELS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
+
+
+# ---------------------------------------------------------------------------
+# Protección CSRF: cada formulario (y cada llamada a /api/) debe incluir un
+# token secreto ligado a la sesión, para que otra página web no pueda
+# enviar formularios en nombre de una doctora con sesión abierta.
+# ---------------------------------------------------------------------------
+def csrf_token():
+    token = session.get("_csrf")
+    if not token:
+        token = secrets.token_urlsafe(32)
+        session["_csrf"] = token
+    return token
+
+
+app.jinja_env.globals["csrf_token"] = csrf_token
+
+
+def _csrf_fallback_target():
+    """A dónde regresar si el token no es válido: la misma página si se
+    puede abrir con GET, o el inicio correspondiente."""
+    try:
+        app.url_map.bind("").match(request.path, method="GET")
+        return request.path
+    except Exception:
+        return url_for("admin_dashboard") if request.path.startswith("/admin") else url_for("home")
+
+
+@app.before_request
+def csrf_protect():
+    if request.method != "POST":
+        return None
+    expected = session.get("_csrf")
+    sent = request.headers.get("X-CSRF-Token") or request.form.get("csrf_token")
+    if expected and sent and hmac.compare_digest(sent, expected):
+        return None
+    message = "La página expiró por seguridad. Recarga la página e intenta de nuevo."
+    if request.path.startswith("/api/"):
+        return jsonify({"error": message}), 400
+    flash(message)
+    return redirect(_csrf_fallback_target())
 
 
 # ---------------------------------------------------------------------------
@@ -46,21 +99,40 @@ def add_minutes(t, minutes):
     return dt.time()
 
 
-def compute_slots(target_date, duration_minutes, doctor_id):
+def booking_window():
+    today = timeutil.today()
+    return today, today + timedelta(days=config.BOOKING_WINDOW_DAYS)
+
+
+def hours_for(conn, doctor_id, weekday):
+    """Horario (open, close) de la doctora ese día de la semana, o None si
+    no trabaja. Si no ha definido su horario, se usa el de la clínica."""
+    custom = database.get_doctor_hours(conn, doctor_id)
+    if custom:
+        return custom.get(weekday)
+    return config.BUSINESS_HOURS.get(weekday)
+
+
+def compute_slots(target_date, duration_minutes, doctor_id, exclude_appointment_id=None):
     """Devuelve lista de horas de inicio ('HH:MM') disponibles para ese día,
-    esa doctora y esa duración de servicio, respetando horario del negocio,
-    huecos ya ocupados en su agenda y el tiempo mínimo de anticipación."""
-    weekday = target_date.weekday()
-    hours = config.BUSINESS_HOURS.get(weekday)
-    if not hours:
-        return []
+    esa doctora y esa duración de servicio, respetando su horario, sus días
+    libres, huecos ya ocupados en su agenda y el tiempo mínimo de
+    anticipación. exclude_appointment_id permite ignorar la propia cita al
+    reagendarla."""
+    with database.get_connection() as conn:
+        hours = hours_for(conn, doctor_id, target_date.weekday())
+        if not hours:
+            return []
+        if database.is_on_time_off(conn, doctor_id, target_date.isoformat()):
+            return []
+        existing = [
+            row for row in database.get_appointments_for_date(conn, target_date.isoformat(), doctor_id)
+            if row["id"] != exclude_appointment_id
+        ]
 
     open_t, close_t = parse_hm(hours[0]), parse_hm(hours[1])
-    now = datetime.now()
+    now = timeutil.now()
     earliest_allowed = now + timedelta(minutes=config.MIN_LEAD_MINUTES)
-
-    with database.get_connection() as conn:
-        existing = database.get_appointments_for_date(conn, target_date.isoformat(), doctor_id)
 
     slots = []
     cursor = datetime.combine(target_date, open_t)
@@ -72,7 +144,7 @@ def compute_slots(target_date, duration_minutes, doctor_id):
         end_time = (cursor + timedelta(minutes=duration_minutes)).time()
         start_str, end_str = start_time.strftime("%H:%M"), end_time.strftime("%H:%M")
 
-        if target_date == now.date() and cursor < earliest_allowed:
+        if cursor < earliest_allowed:
             cursor += step
             continue
 
@@ -85,6 +157,22 @@ def compute_slots(target_date, duration_minutes, doctor_id):
         cursor += step
 
     return slots
+
+
+def reminder_mark(target_date, start_str):
+    """Si la cita empieza antes de que tocara mandar el recordatorio, el
+    correo de confirmación ya cumple esa función: se marca como enviado
+    para no mandar dos correos seguidos."""
+    start_dt = datetime.combine(target_date, parse_hm(start_str))
+    if start_dt - timeutil.now() <= timedelta(hours=config.REMINDER_HOURS_BEFORE):
+        return timeutil.now_str()
+    return None
+
+
+def appointment_start(appointment):
+    return datetime.strptime(
+        f"{appointment['appointment_date']} {appointment['start_time']}", "%Y-%m-%d %H:%M"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -102,8 +190,7 @@ def home():
 
 @app.route("/agendar")
 def agendar():
-    today = date.today()
-    max_date = today + timedelta(days=config.BOOKING_WINDOW_DAYS)
+    min_date, max_date = booking_window()
     with database.get_connection() as conn:
         doctors = database.list_doctors(conn)
     return render_template(
@@ -111,7 +198,7 @@ def agendar():
         clinic=config.CLINIC,
         services=config.SERVICES,
         doctors=doctors,
-        min_date=today.isoformat(),
+        min_date=min_date.isoformat(),
         max_date=max_date.isoformat(),
     )
 
@@ -131,11 +218,20 @@ def api_disponibilidad():
     except ValueError:
         return jsonify({"error": "Fecha inválida"}), 400
 
-    today = date.today()
-    if target_date < today or target_date > today + timedelta(days=config.BOOKING_WINDOW_DAYS):
+    min_date, max_date = booking_window()
+    if target_date < min_date or target_date > max_date:
         return jsonify({"slots": []})
 
-    slots = compute_slots(target_date, service["duration_minutes"], int(doctor_id_raw))
+    # Al reagendar, la propia cita del paciente no debe contar como ocupada.
+    exclude_id = None
+    token = request.args.get("cita")
+    if token:
+        with database.get_connection() as conn:
+            own = database.get_appointment_by_token(conn, token)
+        if own and own["doctor_id"] == int(doctor_id_raw):
+            exclude_id = own["id"]
+
+    slots = compute_slots(target_date, service["duration_minutes"], int(doctor_id_raw), exclude_id)
     return jsonify({"slots": slots})
 
 
@@ -170,8 +266,8 @@ def api_crear_cita():
     except ValueError:
         return jsonify({"error": "Fecha u hora inválida."}), 400
 
-    today = date.today()
-    if target_date < today or target_date > today + timedelta(days=config.BOOKING_WINDOW_DAYS):
+    min_date, max_date = booking_window()
+    if target_date < min_date or target_date > max_date:
         return jsonify({"error": "Fecha fuera del rango permitido."}), 400
 
     end_time = add_minutes(start_time, service["duration_minutes"])
@@ -186,11 +282,13 @@ def api_crear_cita():
         "patient_email": email,
         "patient_phone": phone,
         "service_name": service["name"],
+        "doctor_name": doctor["name"],
         "appointment_date": target_date.isoformat(),
         "start_time": start_str,
         "end_time": end_str,
         "notes": notes,
     }
+    token = secrets.token_urlsafe(16)
 
     with database.get_connection() as conn:
         patient_id = database.get_or_create_patient(conn, name, email, phone)
@@ -207,26 +305,126 @@ def api_crear_cita():
             start_time=start_str,
             end_time=end_str,
             notes=notes,
+            manage_token=token,
+            reminder_sent_at=reminder_mark(target_date, start_str),
         )
+        if appointment_id is None:
+            return jsonify({"error": "Ese horario se acaba de ocupar. Elige otro."}), 409
         event_id = calendar_utils.create_event(appointment, doctor["google_calendar_id"])
         if event_id:
             database.set_google_event_id(conn, appointment_id, event_id)
 
-    email_utils.send_confirmation_email(appointment)
+    email_utils.send_confirmation_email(appointment, email_utils.manage_url(token))
 
-    return jsonify({"ok": True, "id": appointment_id})
+    return jsonify({
+        "ok": True,
+        "id": appointment_id,
+        "manage_url": url_for("cita", token=token, nueva=1),
+    })
 
 
-@app.route("/confirmacion")
-def confirmacion():
-    return render_template(
-        "confirmacion.html",
-        clinic=config.CLINIC,
-        servicio=request.args.get("servicio", ""),
-        doctora=request.args.get("doctora", ""),
-        fecha=request.args.get("fecha", ""),
-        hora=request.args.get("hora", ""),
+# ---------------------------------------------------------------------------
+# Página del paciente para ver, cancelar o reagendar su cita (enlace secreto
+# que recibe en su correo y al terminar de agendar)
+# ---------------------------------------------------------------------------
+def _load_cita(token):
+    with database.get_connection() as conn:
+        return database.get_appointment_by_token(conn, token)
+
+
+def _is_changeable(appointment):
+    return appointment["status"] == "confirmed" and appointment_start(appointment) > timeutil.now()
+
+
+@app.route("/cita/<token>")
+def cita(token):
+    appointment = _load_cita(token)
+    context = {"clinic": config.CLINIC, "appointment": appointment, "token": token}
+    if appointment:
+        min_date, max_date = booking_window()
+        context.update(
+            nueva=request.args.get("nueva") == "1",
+            fecha_texto=timeutil.format_date_es(appointment["appointment_date"]),
+            cancelled=appointment["status"] == "cancelled",
+            past=appointment_start(appointment) <= timeutil.now(),
+            changeable=_is_changeable(appointment),
+            service=get_service(appointment["service_id"]),
+            min_date=min_date.isoformat(),
+            max_date=max_date.isoformat(),
+        )
+    return render_template("cita.html", **context), (200 if appointment else 404)
+
+
+@app.route("/cita/<token>/cancelar", methods=["POST"])
+def cita_cancelar(token):
+    appointment = _load_cita(token)
+    if not appointment:
+        return redirect(url_for("cita", token=token))
+    if not _is_changeable(appointment):
+        flash("Esta cita ya no se puede cancelar.")
+        return redirect(url_for("cita", token=token))
+
+    with database.get_connection() as conn:
+        database.cancel_appointment(conn, appointment["id"])
+    if appointment["google_event_id"]:
+        calendar_utils.delete_event(appointment["google_event_id"], appointment["doctor_calendar_id"])
+    flash("Tu cita fue cancelada.")
+    return redirect(url_for("cita", token=token))
+
+
+@app.route("/cita/<token>/reagendar", methods=["POST"])
+def cita_reagendar(token):
+    appointment = _load_cita(token)
+    if not appointment:
+        return redirect(url_for("cita", token=token))
+    if not _is_changeable(appointment):
+        flash("Esta cita ya no se puede cambiar.")
+        return redirect(url_for("cita", token=token))
+
+    service = get_service(appointment["service_id"])
+    try:
+        target_date = date.fromisoformat((request.form.get("fecha") or "").strip())
+        start_time = parse_hm((request.form.get("hora") or "").strip())
+    except ValueError:
+        flash("Elige una fecha y un horario válidos.")
+        return redirect(url_for("cita", token=token))
+
+    min_date, max_date = booking_window()
+    if not service or target_date < min_date or target_date > max_date:
+        flash("Elige una fecha y un horario válidos.")
+        return redirect(url_for("cita", token=token))
+
+    end_time = add_minutes(start_time, service["duration_minutes"])
+    start_str, end_str = start_time.strftime("%H:%M"), end_time.strftime("%H:%M")
+    valid_slots = compute_slots(
+        target_date, service["duration_minutes"], appointment["doctor_id"], appointment["id"]
     )
+    if start_str not in valid_slots:
+        flash("Ese horario ya no está disponible. Elige otro.")
+        return redirect(url_for("cita", token=token))
+
+    with database.get_connection() as conn:
+        moved = database.reschedule_appointment(
+            conn, appointment["id"], appointment["doctor_id"], target_date.isoformat(),
+            start_str, end_str, reminder_sent_at=reminder_mark(target_date, start_str),
+        )
+    if not moved:
+        flash("Ese horario se acaba de ocupar. Elige otro.")
+        return redirect(url_for("cita", token=token))
+
+    updated = dict(appointment)
+    updated.update(appointment_date=target_date.isoformat(), start_time=start_str, end_time=end_str)
+
+    # En Google Calendar se reemplaza el evento por uno con el nuevo horario.
+    if appointment["google_event_id"]:
+        calendar_utils.delete_event(appointment["google_event_id"], appointment["doctor_calendar_id"])
+    event_id = calendar_utils.create_event(updated, appointment["doctor_calendar_id"])
+    with database.get_connection() as conn:
+        database.set_google_event_id(conn, appointment["id"], event_id)
+
+    email_utils.send_reschedule_email(updated, email_utils.manage_url(token))
+    flash("¡Listo! Tu cita fue cambiada.")
+    return redirect(url_for("cita", token=token))
 
 
 # ---------------------------------------------------------------------------
@@ -249,6 +447,12 @@ def admin_required(view):
     return wrapped
 
 
+def _start_doctor_session(doctor_id):
+    # Sesión nueva al iniciar sesión (evita reutilizar una sesión previa).
+    session.clear()
+    session["doctor_id"] = doctor_id
+
+
 @app.route("/admin/login", methods=["GET", "POST"])
 def admin_login():
     if request.method == "POST":
@@ -257,7 +461,7 @@ def admin_login():
         with database.get_connection() as conn:
             doctor = database.get_doctor_by_email(conn, email)
         if doctor and check_password_hash(doctor["password_hash"], password):
-            session["doctor_id"] = doctor["id"]
+            _start_doctor_session(doctor["id"])
             return redirect(url_for("admin_dashboard"))
         flash("Correo o contraseña incorrectos.")
     return render_template("admin_login.html", clinic=config.CLINIC)
@@ -265,7 +469,7 @@ def admin_login():
 
 @app.route("/admin/invitacion/<token>", methods=["GET", "POST"])
 def doctor_signup(token):
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    now_str = timeutil.now_str()
     with database.get_connection() as conn:
         invite = database.get_invite(conn, token)
 
@@ -298,7 +502,7 @@ def doctor_signup(token):
             doctor_id = database.create_doctor(conn, name, email, generate_password_hash(password))
             database.mark_invite_used(conn, token)
 
-        session["doctor_id"] = doctor_id
+        _start_doctor_session(doctor_id)
         return redirect(url_for("admin_dashboard"))
 
     return render_template("doctor_signup.html", clinic=config.CLINIC)
@@ -306,17 +510,18 @@ def doctor_signup(token):
 
 @app.route("/admin/logout")
 def admin_logout():
-    session.pop("doctor_id", None)
+    session.clear()
     return redirect(url_for("admin_login"))
 
 
 @app.route("/admin")
 @admin_required
 def admin_dashboard():
+    now_str = timeutil.now_str()
     with database.get_connection() as conn:
         doctor = database.get_doctor(conn, session["doctor_id"])
-        upcoming = database.get_upcoming_appointments(conn, doctor["id"])
-        past = database.get_past_appointments(conn, doctor["id"])
+        upcoming = database.get_upcoming_appointments(conn, doctor["id"], now_str)
+        past = database.get_past_appointments(conn, doctor["id"], now_str)
     return render_template(
         "admin_dashboard.html",
         clinic=config.CLINIC,
@@ -339,12 +544,53 @@ def admin_cancel(appointment_id):
         database.cancel_appointment(conn, appointment_id)
     if appointment["google_event_id"]:
         calendar_utils.delete_event(appointment["google_event_id"], doctor["google_calendar_id"])
+    if appointment["status"] == "confirmed" and appointment["patient_email"]:
+        notice = dict(appointment)
+        notice["doctor_name"] = doctor["name"]
+        email_utils.send_cancellation_email(notice)
+        flash(f"Cita cancelada. Se le avisó por correo a {appointment['patient_name']}.")
+    else:
+        flash("Cita cancelada.")
     return redirect(url_for("admin_dashboard"))
+
+
+def _weekly_hours_rows(conn, doctor_id):
+    rows = []
+    for weekday, label in enumerate(WEEKDAY_LABELS):
+        hours = hours_for(conn, doctor_id, weekday)
+        rows.append({
+            "weekday": weekday,
+            "label": label,
+            "enabled": bool(hours),
+            "open": hours[0] if hours else "09:00",
+            "close": hours[1] if hours else "18:00",
+        })
+    return rows
+
+
+def _save_weekly_hours(conn, doctor_id, form):
+    hours = {}
+    for weekday, label in enumerate(WEEKDAY_LABELS):
+        if not form.get(f"dia_{weekday}"):
+            hours[weekday] = None
+            continue
+        open_str = (form.get(f"desde_{weekday}") or "").strip()
+        close_str = (form.get(f"hasta_{weekday}") or "").strip()
+        try:
+            open_t, close_t = parse_hm(open_str), parse_hm(close_str)
+        except ValueError:
+            return f"Revisa el horario del {label.lower()}."
+        if open_t >= close_t:
+            return f"El {label.lower()} la hora de salida debe ser después de la de entrada."
+        hours[weekday] = (open_t.strftime("%H:%M"), close_t.strftime("%H:%M"))
+    database.set_doctor_hours(conn, doctor_id, hours)
+    return None
 
 
 @app.route("/admin/perfil", methods=["GET", "POST"])
 @admin_required
 def admin_profile():
+    today = timeutil.today()
     with database.get_connection() as conn:
         doctor = database.get_doctor(conn, session["doctor_id"])
         if request.method == "POST":
@@ -366,13 +612,56 @@ def admin_profile():
                 else:
                     database.update_doctor_password(conn, doctor["id"], generate_password_hash(new))
                     flash("Contraseña actualizada.")
-            doctor = database.get_doctor(conn, doctor["id"])
+            elif action == "hours":
+                error = _save_weekly_hours(conn, doctor["id"], request.form)
+                flash(error or "Horario guardado. Los pacientes ya solo pueden agendar en estos horarios.")
+            elif action == "time_off":
+                start_str = (request.form.get("start_date") or "").strip()
+                end_str = (request.form.get("end_date") or "").strip() or start_str
+                reason = (request.form.get("reason") or "").strip()
+                try:
+                    start_d, end_d = date.fromisoformat(start_str), date.fromisoformat(end_str)
+                except ValueError:
+                    start_d = end_d = None
+                if not start_d or end_d < start_d:
+                    flash("Revisa las fechas del día libre.")
+                else:
+                    database.add_time_off(conn, doctor["id"], start_d.isoformat(), end_d.isoformat(), reason)
+                    pending = database.count_appointments_between(
+                        conn, doctor["id"], start_d.isoformat(), end_d.isoformat()
+                    )
+                    if pending:
+                        flash(
+                            f"Día libre guardado. Ojo: ya tienes {pending} cita(s) confirmada(s) en esas "
+                            f"fechas; cancélalas desde \"Citas\" si no las vas a atender."
+                        )
+                    else:
+                        flash("Día libre guardado. Nadie podrá agendar contigo en esas fechas.")
+            return redirect(url_for("admin_profile"))
+
+        weekly_hours = _weekly_hours_rows(conn, doctor["id"])
+        has_custom_hours = bool(database.get_doctor_hours(conn, doctor["id"]))
+        time_off = database.list_time_off(conn, doctor["id"], today.isoformat())
     return render_template(
         "admin_profile.html",
         clinic=config.CLINIC,
         doctor=doctor,
         service_account_configured=bool(config.GOOGLE_SERVICE_ACCOUNT_FILE),
+        weekly_hours=weekly_hours,
+        has_custom_hours=has_custom_hours,
+        time_off=time_off,
+        today=today.isoformat(),
+        format_date=timeutil.format_date_es,
     )
+
+
+@app.route("/admin/perfil/dias-libres/<int:time_off_id>/borrar", methods=["POST"])
+@admin_required
+def admin_delete_time_off(time_off_id):
+    with database.get_connection() as conn:
+        database.delete_time_off(conn, session["doctor_id"], time_off_id)
+    flash("Día libre eliminado.")
+    return redirect(url_for("admin_profile"))
 
 
 @app.route("/admin/pacientes")
@@ -482,11 +771,13 @@ def admin_new_appointment(patient_id):
             "patient_email": patient["email"] or "",
             "patient_phone": patient["phone"] or "",
             "service_name": service["name"],
+            "doctor_name": doctor["name"],
             "appointment_date": target_date.isoformat(),
             "start_time": start_str,
             "end_time": end_str,
             "notes": "",
         }
+        token = secrets.token_urlsafe(16)
         with database.get_connection() as conn:
             appointment_id = database.create_appointment(
                 conn,
@@ -501,26 +792,30 @@ def admin_new_appointment(patient_id):
                 start_time=start_str,
                 end_time=end_str,
                 notes="",
+                manage_token=token,
+                reminder_sent_at=reminder_mark(target_date, start_str),
             )
+            if appointment_id is None:
+                flash("Ese horario se acaba de ocupar. Elige otro.")
+                return redirect(url_for("admin_new_appointment", patient_id=patient_id))
             event_id = calendar_utils.create_event(appointment_data, doctor["google_calendar_id"])
             if event_id:
                 database.set_google_event_id(conn, appointment_id, event_id)
 
         if appointment_data["patient_email"]:
-            email_utils.send_confirmation_email(appointment_data)
+            email_utils.send_confirmation_email(appointment_data, email_utils.manage_url(token))
 
         flash("Cita agendada.")
         return redirect(url_for("admin_patient_profile", patient_id=patient_id))
 
-    today = date.today()
-    max_date = today + timedelta(days=config.BOOKING_WINDOW_DAYS)
+    min_date, max_date = booking_window()
     return render_template(
         "admin_new_appointment.html",
         clinic=config.CLINIC,
         patient=patient,
         doctor=doctor,
         services=config.SERVICES,
-        min_date=today.isoformat(),
+        min_date=min_date.isoformat(),
         max_date=max_date.isoformat(),
     )
 
@@ -545,7 +840,7 @@ def admin_checkin():
             flash("Completa tu nombre y el servicio.")
             return redirect(url_for("admin_checkin"))
 
-        now = datetime.now()
+        now = timeutil.now()
         start_time = now.time().replace(second=0, microsecond=0)
         end_time = add_minutes(start_time, service["duration_minutes"])
         start_str, end_str = start_time.strftime("%H:%M"), end_time.strftime("%H:%M")
@@ -555,11 +850,13 @@ def admin_checkin():
             "patient_email": email or "",
             "patient_phone": phone or "",
             "service_name": service["name"],
+            "doctor_name": doctor["name"],
             "appointment_date": now.date().isoformat(),
             "start_time": start_str,
             "end_time": end_str,
             "notes": "",
         }
+        token = secrets.token_urlsafe(16)
 
         with database.get_connection() as conn:
             if email:
@@ -567,6 +864,8 @@ def admin_checkin():
             else:
                 patient_id = database.create_manual_patient(conn, name, None, phone)
 
+            # El paciente ya está en el consultorio: se registra la visita
+            # aunque se encime con otra cita.
             appointment_id = database.create_appointment(
                 conn,
                 doctor_id=doctor["id"],
@@ -580,6 +879,9 @@ def admin_checkin():
                 start_time=start_str,
                 end_time=end_str,
                 notes="",
+                manage_token=token,
+                reminder_sent_at=timeutil.now_str(),
+                check_overlap=False,
             )
             event_id = calendar_utils.create_event(appointment_data, doctor["google_calendar_id"])
             if event_id:
@@ -646,7 +948,7 @@ def admin_clinical_history(patient_id):
         family_labels=clinical_history_pdf.FAMILY_HISTORY_LABELS,
         family_history=family_history,
         treatment_entries=treatment_entries,
-        today=date.today().isoformat(),
+        today=timeutil.today().isoformat(),
     )
 
 
@@ -727,4 +1029,12 @@ def admin_download_document(document_id):
 
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", debug=True, port=5000)
+    jobs.start()
+    if config.DEBUG:
+        # El depurador de Flask permite ejecutar código desde el navegador:
+        # en modo debug solo se escucha en esta computadora, nunca en la red.
+        app.run(host="127.0.0.1", port=config.PORT, debug=True, use_reloader=False)
+    else:
+        from waitress import serve
+        logging.info("Sitio disponible en http://127.0.0.1:%s (datos en %s)", config.PORT, config.DATA_DIR)
+        serve(app, host=config.HOST, port=config.PORT, threads=8)

@@ -1,5 +1,6 @@
 import os
 import re
+import secrets
 import sqlite3
 from contextlib import contextmanager
 
@@ -95,6 +96,26 @@ CREATE TABLE IF NOT EXISTS appointments (
     status TEXT NOT NULL DEFAULT 'confirmed',
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+
+-- Horario semanal propio de cada doctora. Si una doctora no tiene filas
+-- aquí, se usa config.BUSINESS_HOURS. open_time NULL = no trabaja ese día.
+CREATE TABLE IF NOT EXISTS doctor_hours (
+    doctor_id INTEGER NOT NULL REFERENCES doctors(id) ON DELETE CASCADE,
+    weekday INTEGER NOT NULL,
+    open_time TEXT,
+    close_time TEXT,
+    PRIMARY KEY (doctor_id, weekday)
+);
+
+-- Días libres / vacaciones de cada doctora (rango de fechas inclusivo).
+CREATE TABLE IF NOT EXISTS doctor_time_off (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    doctor_id INTEGER NOT NULL REFERENCES doctors(id) ON DELETE CASCADE,
+    start_date TEXT NOT NULL,
+    end_date TEXT NOT NULL,
+    reason TEXT DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
 """
 
 INDEXES_SCHEMA = """
@@ -104,6 +125,8 @@ CREATE INDEX IF NOT EXISTS idx_appointments_patient ON appointments (patient_id)
 CREATE INDEX IF NOT EXISTS idx_appointments_doctor ON appointments (doctor_id);
 CREATE INDEX IF NOT EXISTS idx_treatment_entries_patient ON treatment_entries (patient_id, entry_date);
 CREATE INDEX IF NOT EXISTS idx_patient_documents_patient ON patient_documents (patient_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_appointments_manage_token ON appointments (manage_token);
+CREATE INDEX IF NOT EXISTS idx_doctor_time_off_doctor ON doctor_time_off (doctor_id, end_date);
 """
 
 
@@ -122,6 +145,12 @@ def _migrate(conn):
         conn.execute("ALTER TABLE appointments ADD COLUMN google_event_id TEXT")
     if "doctor_id" not in cols:
         conn.execute("ALTER TABLE appointments ADD COLUMN doctor_id INTEGER REFERENCES doctors(id)")
+    if "manage_token" not in cols:
+        # Enlace secreto con el que el paciente puede ver, cancelar o
+        # reagendar su cita sin tener cuenta.
+        conn.execute("ALTER TABLE appointments ADD COLUMN manage_token TEXT")
+    if "reminder_sent_at" not in cols:
+        conn.execute("ALTER TABLE appointments ADD COLUMN reminder_sent_at TEXT")
 
     email_col = next(
         (row for row in conn.execute("PRAGMA table_info(patients)") if row["name"] == "email"),
@@ -160,6 +189,15 @@ def _migrate(conn):
             raise
 
     _fix_patients_old_references(conn)
+
+    # Citas creadas antes de que existiera el enlace del paciente.
+    missing = conn.execute("SELECT id FROM appointments WHERE manage_token IS NULL").fetchall()
+    for row in missing:
+        conn.execute(
+            "UPDATE appointments SET manage_token = ? WHERE id = ?",
+            (secrets.token_urlsafe(16), row["id"]),
+        )
+    conn.commit()
 
 
 def _fix_patients_old_references(conn):
@@ -235,10 +273,11 @@ def mark_invite_used(conn, token):
     )
 
 
-def list_pending_invites(conn):
+def list_pending_invites(conn, now_str):
     return conn.execute(
         "SELECT * FROM doctor_invites WHERE used_at IS NULL "
-        "AND expires_at >= datetime('now', 'localtime') ORDER BY created_at DESC"
+        "AND expires_at >= ? ORDER BY created_at DESC",
+        (now_str,),
     ).fetchall()
 
 
@@ -285,22 +324,26 @@ def get_appointments_for_date(conn, date_str, doctor_id):
     return rows
 
 
-def slot_is_taken(conn, date_str, start_time, end_time, doctor_id):
+def slot_is_taken(conn, date_str, start_time, end_time, doctor_id, exclude_id=None):
     rows = get_appointments_for_date(conn, date_str, doctor_id)
     for row in rows:
+        if exclude_id is not None and row["id"] == exclude_id:
+            continue
         if start_time < row["end_time"] and end_time > row["start_time"]:
             return True
     return False
 
 
 def get_or_create_patient(conn, name, email, phone):
+    """Busca al paciente por correo o lo crea. Si ya existe NO se cambian su
+    nombre ni su teléfono: esta función se usa desde el formulario público,
+    y cualquiera que conozca el correo de un paciente podría sobrescribir
+    sus datos. Solo se completa el teléfono si estaba vacío. (Cada cita
+    guarda aparte el nombre y teléfono que se escribieron al agendar.)"""
     row = conn.execute("SELECT * FROM patients WHERE email = ?", (email,)).fetchone()
     if row:
-        if row["name"] != name or row["phone"] != phone:
-            conn.execute(
-                "UPDATE patients SET name = ?, phone = ? WHERE id = ?",
-                (name, phone, row["id"]),
-            )
+        if not row["phone"] and phone:
+            conn.execute("UPDATE patients SET phone = ? WHERE id = ?", (phone, row["id"]))
         return row["id"]
     cursor = conn.execute(
         "INSERT INTO patients (name, email, phone) VALUES (?, ?, ?)",
@@ -353,24 +396,102 @@ def add_clinical_note(conn, patient_id, note):
     )
 
 
+def _begin_immediate(conn):
+    """Abre una transacción que bloquea escrituras de otros procesos hasta
+    el commit, para que revisar disponibilidad + guardar sea atómico."""
+    if conn.in_transaction:
+        conn.commit()
+    conn.execute("BEGIN IMMEDIATE")
+
+
 def create_appointment(conn, *, doctor_id, patient_id, patient_name, patient_email, patient_phone,
                         service_id, service_name, appointment_date,
-                        start_time, end_time, notes=""):
-    cursor = conn.execute(
-        """
-        INSERT INTO appointments
+                        start_time, end_time, notes="", manage_token=None,
+                        reminder_sent_at=None, check_overlap=True):
+    """Guarda la cita y devuelve su id. Si check_overlap es True y el horario
+    ya está ocupado (ej. otro paciente lo tomó un instante antes), no guarda
+    nada y devuelve None. La revisión y el guardado ocurren dentro de la
+    misma transacción, así que dos reservas simultáneas no pueden quedar
+    encimadas."""
+    _begin_immediate(conn)
+    try:
+        if check_overlap and slot_is_taken(conn, appointment_date, start_time, end_time, doctor_id):
+            conn.rollback()
+            return None
+        cursor = conn.execute(
+            """
+            INSERT INTO appointments
+                (doctor_id, patient_id, patient_name, patient_email, patient_phone, service_id,
+                 service_name, appointment_date, start_time, end_time, notes,
+                 manage_token, reminder_sent_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
             (doctor_id, patient_id, patient_name, patient_email, patient_phone, service_id,
-             service_name, appointment_date, start_time, end_time, notes)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        (doctor_id, patient_id, patient_name, patient_email, patient_phone, service_id,
-         service_name, appointment_date, start_time, end_time, notes),
-    )
-    return cursor.lastrowid
+             service_name, appointment_date, start_time, end_time, notes,
+             manage_token or secrets.token_urlsafe(16), reminder_sent_at),
+        )
+        conn.commit()
+        return cursor.lastrowid
+    except Exception:
+        conn.rollback()
+        raise
+
+
+def reschedule_appointment(conn, appointment_id, doctor_id, appointment_date, start_time,
+                           end_time, reminder_sent_at=None):
+    """Mueve la cita a otro horario de forma atómica. Devuelve False si el
+    nuevo horario ya está ocupado."""
+    _begin_immediate(conn)
+    try:
+        if slot_is_taken(conn, appointment_date, start_time, end_time, doctor_id,
+                         exclude_id=appointment_id):
+            conn.rollback()
+            return False
+        conn.execute(
+            "UPDATE appointments SET appointment_date = ?, start_time = ?, end_time = ?, "
+            "reminder_sent_at = ? WHERE id = ?",
+            (appointment_date, start_time, end_time, reminder_sent_at, appointment_id),
+        )
+        conn.commit()
+        return True
+    except Exception:
+        conn.rollback()
+        raise
 
 
 def get_appointment(conn, appointment_id):
     return conn.execute("SELECT * FROM appointments WHERE id = ?", (appointment_id,)).fetchone()
+
+
+def get_appointment_by_token(conn, token):
+    return conn.execute(
+        "SELECT appointments.*, doctors.name AS doctor_name, "
+        "doctors.google_calendar_id AS doctor_calendar_id FROM appointments "
+        "LEFT JOIN doctors ON doctors.id = appointments.doctor_id "
+        "WHERE manage_token = ?",
+        (token,),
+    ).fetchone()
+
+
+def get_appointments_needing_reminder(conn, from_str, until_str):
+    """Citas confirmadas con correo, sin recordatorio enviado, que empiezan
+    entre from_str y until_str ('YYYY-MM-DD HH:MM', hora de la clínica)."""
+    return conn.execute(
+        "SELECT appointments.*, doctors.name AS doctor_name FROM appointments "
+        "LEFT JOIN doctors ON doctors.id = appointments.doctor_id "
+        "WHERE status = 'confirmed' AND reminder_sent_at IS NULL "
+        "AND patient_email != '' "
+        "AND (appointment_date || ' ' || start_time) > ? "
+        "AND (appointment_date || ' ' || start_time) <= ?",
+        (from_str, until_str),
+    ).fetchall()
+
+
+def mark_reminder_sent(conn, appointment_id, when_str):
+    conn.execute(
+        "UPDATE appointments SET reminder_sent_at = ? WHERE id = ?",
+        (when_str, appointment_id),
+    )
 
 
 def set_google_event_id(conn, appointment_id, event_id):
@@ -380,22 +501,85 @@ def set_google_event_id(conn, appointment_id, event_id):
     )
 
 
-def get_upcoming_appointments(conn, doctor_id):
+def get_upcoming_appointments(conn, doctor_id, now_str):
     return conn.execute(
         "SELECT * FROM appointments WHERE status = 'confirmed' AND doctor_id = ? "
-        "AND (appointment_date || ' ' || start_time) >= datetime('now', 'localtime') "
+        "AND (appointment_date || ' ' || start_time) >= ? "
         "ORDER BY appointment_date, start_time",
-        (doctor_id,),
+        (doctor_id, now_str[:16]),
     ).fetchall()
 
 
-def get_past_appointments(conn, doctor_id):
+def get_past_appointments(conn, doctor_id, now_str):
     return conn.execute(
         "SELECT * FROM appointments WHERE status = 'confirmed' AND doctor_id = ? "
-        "AND (appointment_date || ' ' || start_time) < datetime('now', 'localtime') "
+        "AND (appointment_date || ' ' || start_time) < ? "
         "ORDER BY appointment_date DESC, start_time DESC LIMIT 50",
+        (doctor_id, now_str[:16]),
+    ).fetchall()
+
+
+# ---------------------------------------------------------------------------
+# Horario y días libres de cada doctora
+# ---------------------------------------------------------------------------
+def get_doctor_hours(conn, doctor_id):
+    """{weekday: (open, close) o None si no trabaja}. Diccionario vacío si la
+    doctora todavía no definió su horario (se usa el de la clínica)."""
+    rows = conn.execute(
+        "SELECT weekday, open_time, close_time FROM doctor_hours WHERE doctor_id = ?",
         (doctor_id,),
     ).fetchall()
+    return {
+        row["weekday"]: (row["open_time"], row["close_time"]) if row["open_time"] else None
+        for row in rows
+    }
+
+
+def set_doctor_hours(conn, doctor_id, hours):
+    """hours: {weekday: (open, close) o None} para los 7 días."""
+    conn.execute("DELETE FROM doctor_hours WHERE doctor_id = ?", (doctor_id,))
+    for weekday in range(7):
+        value = hours.get(weekday)
+        conn.execute(
+            "INSERT INTO doctor_hours (doctor_id, weekday, open_time, close_time) VALUES (?, ?, ?, ?)",
+            (doctor_id, weekday, value[0] if value else None, value[1] if value else None),
+        )
+
+
+def list_time_off(conn, doctor_id, from_date):
+    return conn.execute(
+        "SELECT * FROM doctor_time_off WHERE doctor_id = ? AND end_date >= ? ORDER BY start_date",
+        (doctor_id, from_date),
+    ).fetchall()
+
+
+def add_time_off(conn, doctor_id, start_date, end_date, reason=""):
+    conn.execute(
+        "INSERT INTO doctor_time_off (doctor_id, start_date, end_date, reason) VALUES (?, ?, ?, ?)",
+        (doctor_id, start_date, end_date, reason),
+    )
+
+
+def delete_time_off(conn, doctor_id, time_off_id):
+    conn.execute(
+        "DELETE FROM doctor_time_off WHERE id = ? AND doctor_id = ?",
+        (time_off_id, doctor_id),
+    )
+
+
+def is_on_time_off(conn, doctor_id, date_str):
+    return conn.execute(
+        "SELECT 1 FROM doctor_time_off WHERE doctor_id = ? AND start_date <= ? AND end_date >= ?",
+        (doctor_id, date_str, date_str),
+    ).fetchone() is not None
+
+
+def count_appointments_between(conn, doctor_id, start_date, end_date):
+    return conn.execute(
+        "SELECT COUNT(*) AS c FROM appointments WHERE doctor_id = ? AND status = 'confirmed' "
+        "AND appointment_date >= ? AND appointment_date <= ?",
+        (doctor_id, start_date, end_date),
+    ).fetchone()["c"]
 
 
 def cancel_appointment(conn, appointment_id):

@@ -84,7 +84,10 @@
     try {
       const res = await fetch("/api/citas", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRF-Token": document.querySelector('meta[name="csrf-token"]').content,
+        },
         body: JSON.stringify(payload),
       });
       const data = await res.json();
@@ -97,15 +100,8 @@
         return;
       }
 
-      const servicioTexto = servicioEl.options[servicioEl.selectedIndex].text;
-      const doctoraTexto = doctoraEl.options[doctoraEl.selectedIndex].text;
-      const params = new URLSearchParams({
-        servicio: servicioTexto,
-        doctora: doctoraTexto,
-        fecha: fechaEl.value,
-        hora: horaEl.value,
-      });
-      window.location.href = `/confirmacion?${params.toString()}`;
+      // Página de la cita: confirmación + enlace para cancelar o reagendar.
+      window.location.href = data.manage_url;
     } catch (err) {
       showError("Error de conexión. Intenta de nuevo.");
       submitBtn.disabled = false;

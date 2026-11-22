@@ -284,3 +284,19 @@ a { color: var(--teal); }
   margin-bottom: 6px;
 }
 .note-text { white-space: pre-wrap; }
+
+.appointment-card { margin: 24px 0 40px; }
+.appointment-card p { margin: 4px 0; }
+.appointment-when { color: var(--ink) !important; font-weight: 600; font-size: 1.1rem; }
+.badge-danger { background: #fef2f2; color: var(--danger); }
+.badge-muted { background: var(--border); color: var(--muted); }
+
+.schedule-table td { white-space: nowrap; }
+.schedule-table input[type="time"] {
+  font-family: inherit;
+  font-size: 0.95rem;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.schedule-table input[type="checkbox"] { width: 18px; height: 18px; }

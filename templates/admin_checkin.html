@@ -30,6 +30,7 @@
       {% endwith %}
 
       <form method="post" class="booking-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <label>
           Nombre completo
           <input type="text" name="nombre" required autofocus>

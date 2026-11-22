@@ -74,6 +74,7 @@
       {% endif %}
       <form method="post" action="{{ url_for('admin_upload_document', patient_id=patient.id) }}"
             enctype="multipart/form-data" class="booking-form" style="margin-bottom: 40px;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <label>
           Subir PDF
           <input type="file" name="document" accept="application/pdf" required>
@@ -83,6 +84,7 @@
 
       <h2>Notas clínicas</h2>
       <form method="post" action="{{ url_for('admin_add_note', patient_id=patient.id) }}" class="booking-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <label>
           Nueva nota
           <textarea name="note" rows="4" placeholder="Diagnóstico, tratamiento, observaciones..." required></textarea>

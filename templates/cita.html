@@ -1,0 +1,142 @@
+{% extends "base.html" %}
+{% block title %}Tu cita — {{ clinic.name }}{% endblock %}
+{% block content %}
+
+<section class="section">
+  <div class="container narrow">
+    {% if not appointment %}
+      <h1>No encontramos esta cita</h1>
+      <p class="hero-sub">El enlace no es válido. Si necesitas ayuda, llámanos al {{ clinic.phone }}.</p>
+      <a href="{{ url_for('home') }}" class="btn btn-primary">Volver al inicio</a>
+    {% else %}
+      {% if nueva and not cancelled %}
+      <div class="center-cta" style="margin-top: 0;">
+        <div class="confirm-check">✔</div>
+        <h1>¡Tu cita fue confirmada!</h1>
+        <p class="hero-sub" style="margin: 0 auto;">
+          Te enviamos un correo con los detalles. Desde esta página (y desde el
+          enlace del correo) puedes cancelar o cambiar tu cita.
+        </p>
+      </div>
+      {% else %}
+      <h1>Tu cita</h1>
+      {% endif %}
+
+      <div class="card appointment-card">
+        <h3>{{ appointment.service_name }}</h3>
+        {% if appointment.doctor_name %}<p>Con {{ appointment.doctor_name }}</p>{% endif %}
+        <p class="appointment-when">{{ fecha_texto }} a las {{ appointment.start_time }}</p>
+        {% if cancelled %}
+          <span class="badge badge-danger">Cancelada</span>
+        {% elif past %}
+          <span class="badge badge-muted">Ya pasó</span>
+        {% else %}
+          <span class="badge">Confirmada</span>
+        {% endif %}
+      </div>
+
+      {% if changeable %}
+        {% if service %}
+        <h2>Cambiar fecha u hora</h2>
+        <form id="booking-form" class="booking-form" method="post"
+              action="{{ url_for('cita_reagendar', token=token) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <label>
+            Nueva fecha
+            <input type="date" name="fecha" id="fecha" min="{{ min_date }}" max="{{ max_date }}" required>
+          </label>
+          <div id="slots-wrap" class="slots-wrap hidden">
+            <span class="slots-label">Horarios disponibles</span>
+            <div id="slots" class="slots"></div>
+            <input type="hidden" name="hora" id="hora" required>
+          </div>
+          <div id="form-error" class="form-error hidden"></div>
+          <button type="submit" class="btn btn-primary" id="submit-btn" disabled>Cambiar mi cita</button>
+        </form>
+        {% endif %}
+
+        <h2 style="margin-top: 40px;">Cancelar</h2>
+        <form method="post" action="{{ url_for('cita_cancelar', token=token) }}"
+              onsubmit="return confirm('¿Seguro que quieres cancelar tu cita?');">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit" class="btn btn-danger">Cancelar mi cita</button>
+        </form>
+      {% elif cancelled %}
+        <a href="{{ url_for('agendar') }}" class="btn btn-primary">Agendar una nueva cita</a>
+      {% endif %}
+    {% endif %}
+  </div>
+</section>
+
+{% if appointment and changeable and service %}
+<script>
+  (function () {
+    const doctorId = "{{ appointment.doctor_id }}";
+    const serviceId = "{{ appointment.service_id }}";
+    const token = "{{ token }}";
+    const fechaEl = document.getElementById("fecha");
+    const slotsWrap = document.getElementById("slots-wrap");
+    const slotsEl = document.getElementById("slots");
+    const horaEl = document.getElementById("hora");
+    const submitBtn = document.getElementById("submit-btn");
+    const errorEl = document.getElementById("form-error");
+    const form = document.getElementById("booking-form");
+
+    function showError(msg) {
+      errorEl.textContent = msg;
+      errorEl.classList.remove("hidden");
+    }
+
+    fechaEl.addEventListener("change", async () => {
+      horaEl.value = "";
+      submitBtn.disabled = true;
+      errorEl.classList.add("hidden");
+      if (!fechaEl.value) {
+        slotsWrap.classList.add("hidden");
+        return;
+      }
+      slotsWrap.classList.remove("hidden");
+      slotsEl.innerHTML = "<span class=\"slots-empty\">Cargando horarios...</span>";
+      const params = new URLSearchParams({
+        doctora: doctorId, servicio: serviceId, fecha: fechaEl.value, cita: token,
+      });
+      const res = await fetch(`/api/disponibilidad?${params.toString()}`);
+      const data = await res.json();
+      if (!res.ok) {
+        slotsEl.innerHTML = "";
+        showError(data.error || "No se pudo cargar la disponibilidad.");
+        return;
+      }
+      if (!data.slots.length) {
+        slotsEl.innerHTML = "<span class=\"slots-empty\">No hay horarios disponibles ese día. Prueba otra fecha.</span>";
+        return;
+      }
+      slotsEl.innerHTML = "";
+      data.slots.forEach((slot) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "slot-btn";
+        btn.textContent = slot;
+        btn.addEventListener("click", () => {
+          document.querySelectorAll(".slot-btn").forEach((b) => b.classList.remove("selected"));
+          btn.classList.add("selected");
+          horaEl.value = slot;
+          submitBtn.disabled = false;
+        });
+        slotsEl.appendChild(btn);
+      });
+    });
+
+    form.addEventListener("submit", (e) => {
+      if (!horaEl.value) {
+        e.preventDefault();
+        showError("Elige un horario disponible.");
+        return;
+      }
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Cambiando...";
+    });
+  })();
+</script>
+{% endif %}
+{% endblock %}

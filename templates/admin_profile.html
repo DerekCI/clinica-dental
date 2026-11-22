@@ -31,7 +31,77 @@
         {% endif %}
       {% endwith %}
 
-      <h2>Mi Google Calendar</h2>
+      <h2>Mi horario</h2>
+      <p class="hero-sub">
+        Los pacientes solo podrán agendar contigo en estos días y horas.
+        {% if not has_custom_hours %}Por ahora se usa el horario general de la clínica.{% endif %}
+      </p>
+      <form method="post" class="booking-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="action" value="hours">
+        <div class="table-wrap" style="margin-bottom: 0;">
+          <table class="admin-table schedule-table">
+            <thead><tr><th>Día</th><th>Trabajo</th><th>Desde</th><th>Hasta</th></tr></thead>
+            <tbody>
+              {% for row in weekly_hours %}
+              <tr>
+                <td>{{ row.label }}</td>
+                <td><input type="checkbox" name="dia_{{ row.weekday }}" value="1" {{ "checked" if row.enabled else "" }}></td>
+                <td><input type="time" name="desde_{{ row.weekday }}" value="{{ row.open }}" step="1800"></td>
+                <td><input type="time" name="hasta_{{ row.weekday }}" value="{{ row.close }}" step="1800"></td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        <button type="submit" class="btn btn-primary">Guardar horario</button>
+      </form>
+
+      <h2 style="margin-top: 40px;">Días libres y vacaciones</h2>
+      <p class="hero-sub">Nadie podrá agendar contigo en estas fechas.</p>
+      {% if time_off %}
+      <div class="table-wrap" style="margin-bottom: 16px;">
+        <table class="admin-table">
+          <thead><tr><th>Desde</th><th>Hasta</th><th>Motivo</th><th></th></tr></thead>
+          <tbody>
+            {% for t in time_off %}
+            <tr>
+              <td>{{ format_date(t.start_date) }}</td>
+              <td>{{ format_date(t.end_date) }}</td>
+              <td>{{ t.reason or "-" }}</td>
+              <td>
+                <form method="post" action="{{ url_for('admin_delete_time_off', time_off_id=t.id) }}">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <button type="submit" class="btn btn-sm btn-danger">Quitar</button>
+                </form>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% endif %}
+      <form method="post" class="booking-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="action" value="time_off">
+        <div class="two-col">
+          <label>
+            Desde
+            <input type="date" name="start_date" min="{{ today }}" required>
+          </label>
+          <label>
+            Hasta (incluido)
+            <input type="date" name="end_date" min="{{ today }}">
+          </label>
+        </div>
+        <label>
+          Motivo (opcional, solo lo ves tú)
+          <input type="text" name="reason" placeholder="Vacaciones, congreso...">
+        </label>
+        <button type="submit" class="btn btn-primary">Agregar días libres</button>
+      </form>
+
+      <h2 style="margin-top: 40px;">Mi Google Calendar</h2>
       {% if not service_account_configured %}
       <p class="slots-empty">
         La conexión general con Google Calendar todavía no está configurada en el servidor
@@ -45,6 +115,7 @@
         calendario y te llegará como notificación normal a tu celular.
       </p>
       <form method="post" class="booking-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="action" value="calendar">
         <label>
           Correo de mi Google Calendar
@@ -55,8 +126,9 @@
       </form>
       {% endif %}
 
-      <h2>Cambiar contraseña</h2>
+      <h2 style="margin-top: 40px;">Cambiar contraseña</h2>
       <form method="post" class="booking-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="action" value="password">
         <label>
           Contraseña actual
