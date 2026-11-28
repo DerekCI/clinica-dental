@@ -518,6 +518,15 @@ def set_google_event_id(conn, appointment_id, event_id):
     )
 
 
+def get_appointments_between(conn, doctor_id, start_date, end_date):
+    """Citas confirmadas de la doctora entre dos fechas (inclusive)."""
+    return conn.execute(
+        "SELECT * FROM appointments WHERE status = 'confirmed' AND doctor_id = ? "
+        "AND appointment_date BETWEEN ? AND ? ORDER BY appointment_date, start_time",
+        (doctor_id, start_date, end_date),
+    ).fetchall()
+
+
 def get_upcoming_appointments(conn, doctor_id, now_str):
     return conn.execute(
         "SELECT * FROM appointments WHERE status = 'confirmed' AND doctor_id = ? "

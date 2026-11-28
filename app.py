@@ -535,6 +535,128 @@ def admin_dashboard():
     )
 
 
+AGENDA_PX_PER_MIN = 1.4
+
+
+def _to_min(hm):
+    h, m = hm.split(":")
+    return int(h) * 60 + int(m)
+
+
+@app.route("/admin/agenda")
+@admin_required
+def admin_agenda():
+    """Agenda de la doctora en cuadrícula: una semana (lunes a domingo)."""
+    today = timeutil.today()
+    try:
+        ref = date.fromisoformat(request.args.get("fecha") or "")
+    except ValueError:
+        ref = today
+    monday = ref - timedelta(days=ref.weekday())
+    days = [monday + timedelta(days=i) for i in range(7)]
+
+    with database.get_connection() as conn:
+        doctor = database.get_doctor(conn, session["doctor_id"])
+        appts = database.get_appointments_between(
+            conn, doctor["id"], days[0].isoformat(), days[-1].isoformat()
+        )
+        time_off = {
+            d.isoformat(): r for d in days
+            for r in database.list_time_off(conn, doctor["id"], d.isoformat())
+            if r["start_date"] <= d.isoformat() <= r["end_date"]
+        }
+        hours = {d: hours_for(conn, doctor["id"], d.weekday()) for d in days}
+
+    by_day = {d.isoformat(): [] for d in days}
+    for a in appts:
+        by_day[a["appointment_date"]].append(a)
+
+    # Rango de horas a dibujar: del horario más temprano al más tarde de la
+    # semana, ampliado si hay citas fuera de horario (ej. registro en consultorio).
+    starts = [_to_min(h[0]) for h in hours.values() if h] + [_to_min(a["start_time"]) for a in appts]
+    ends = [_to_min(h[1]) for h in hours.values() if h] + [_to_min(a["end_time"]) for a in appts]
+    grid_start = (min(starts) // 60) * 60 if starts else 9 * 60
+    grid_end = -(-max(ends) // 60) * 60 if ends else 18 * 60
+    px = AGENDA_PX_PER_MIN
+
+    def box(start_min, end_min):
+        top = max(start_min, grid_start) - grid_start
+        bottom = min(end_min, grid_end) - grid_start
+        return f"top:{top * px:.0f}px;height:{max(bottom - top, 0) * px:.0f}px"
+
+    service_index = {s["id"]: i for i, s in enumerate(config.SERVICES)}
+    now = timeutil.now()
+    columns = []
+    for d in days:
+        iso = d.isoformat()
+        h = hours[d]
+        off = time_off.get(iso)
+        closed_blocks = []
+        if off or not h:
+            closed_blocks.append(box(grid_start, grid_end))
+        else:
+            if _to_min(h[0]) > grid_start:
+                closed_blocks.append(box(grid_start, _to_min(h[0])))
+            if _to_min(h[1]) < grid_end:
+                closed_blocks.append(box(_to_min(h[1]), grid_end))
+        items = []
+        for a in by_day[iso]:
+            s_min, e_min = _to_min(a["start_time"]), _to_min(a["end_time"])
+            items.append({
+                "a": a,
+                "style": box(s_min, e_min),
+                "short": e_min - s_min < 40,
+                "color": service_index.get(a["service_id"], len(config.SERVICES)) % 6,
+                "past": (iso, a["end_time"]) < (now.date().isoformat(), now.strftime("%H:%M")),
+            })
+        now_style = None
+        if d == now.date():
+            n = now.hour * 60 + now.minute
+            if grid_start <= n <= grid_end:
+                now_style = f"top:{(n - grid_start) * px:.0f}px"
+        columns.append({
+            "date": d,
+            "label": timeutil.WEEKDAYS_ES[d.weekday()].capitalize(),
+            "is_today": d == today,
+            "hours": h,
+            "off": off,
+            "closed_blocks": closed_blocks,
+            "appts": items,
+            "count": len(items),
+            "now_style": now_style,
+        })
+    # El domingo solo se muestra si ese día se trabaja o tiene citas.
+    sunday = columns[6]
+    if not sunday["hours"] and not sunday["count"]:
+        columns = columns[:6]
+
+    months = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
+    first, last = days[0], days[-1]
+    if first.month == last.month:
+        title = f"{first.day} al {last.day} de {months[last.month - 1]} {last.year}"
+    else:
+        title = f"{first.day} {months[first.month - 1]} al {last.day} {months[last.month - 1]} {last.year}"
+
+    return render_template(
+        "admin_agenda.html",
+        clinic=config.CLINIC,
+        doctor=doctor,
+        columns=columns,
+        title=title,
+        total=len(appts),
+        hour_labels=[
+            (f"{m // 60:02d}:00", f"top:{(m - grid_start) * px:.0f}px")
+            for m in range(grid_start, grid_end, 60)
+        ],
+        grid_height=f"{(grid_end - grid_start) * px:.0f}px",
+        hour_px=f"{60 * px:.0f}px",
+        prev_week=(monday - timedelta(days=7)).isoformat(),
+        next_week=(monday + timedelta(days=7)).isoformat(),
+        this_week=monday == today - timedelta(days=today.weekday()),
+        services=config.SERVICES,
+    )
+
+
 @app.route("/admin/citas/<int:appointment_id>/cancelar", methods=["POST"])
 @admin_required
 def admin_cancel(appointment_id):

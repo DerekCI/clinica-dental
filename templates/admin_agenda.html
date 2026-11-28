@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agenda — {{ clinic.name }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <span class="brand">🦷 {{ clinic.name }} — Panel de {{ doctor.name }}</span>
+      <nav class="main-nav">
+        <a href="{{ url_for('admin_dashboard') }}">Citas</a>
+        <a href="{{ url_for('admin_patients') }}">Pacientes</a>
+        <a href="{{ url_for('admin_profile') }}">Mi perfil</a>
+        <a href="{{ url_for('admin_logout') }}">Cerrar sesión</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="section agenda-page">
+    <div class="container agenda-container">
+      <div class="agenda-toolbar">
+        <div>
+          <h1 class="agenda-title">Agenda</h1>
+          <p class="agenda-sub">Semana del {{ title }} · {{ total }} cita{{ '' if total == 1 else 's' }}</p>
+        </div>
+        <div class="agenda-nav">
+          <a class="btn btn-sm agenda-nav-btn" href="{{ url_for('admin_agenda', fecha=prev_week) }}" aria-label="Semana anterior">‹</a>
+          <a class="btn btn-sm agenda-nav-btn{% if this_week %} is-current{% endif %}" href="{{ url_for('admin_agenda') }}">Hoy</a>
+          <a class="btn btn-sm agenda-nav-btn" href="{{ url_for('admin_agenda', fecha=next_week) }}" aria-label="Semana siguiente">›</a>
+          <form method="get" action="{{ url_for('admin_agenda') }}" class="agenda-jump">
+            <input type="date" name="fecha" aria-label="Ir a una fecha" onchange="this.form.submit()">
+          </form>
+        </div>
+      </div>
+
+      <div class="agenda-scroll">
+        <div class="agenda" style="--cols: {{ columns|length }}; --hour: {{ hour_px }};">
+          <div class="agenda-corner"></div>
+          {% for col in columns %}
+          <div class="agenda-dayhead{% if col.is_today %} is-today{% endif %}">
+            <span class="agenda-dayname">{{ col.label }}</span>
+            <span class="agenda-daynum">{{ col.date.day }}</span>
+            <span class="agenda-daycount">
+              {% if col.off %}Día libre{% elif not col.hours %}Cerrado{% elif col.count %}{{ col.count }} cita{{ '' if col.count == 1 else 's' }}{% else %}Libre{% endif %}
+            </span>
+          </div>
+          {% endfor %}
+
+          <div class="agenda-hours" style="height: {{ grid_height }};">
+            {% for label, style in hour_labels %}
+            <span class="agenda-hour" style="{{ style }}">{{ label }}</span>
+            {% endfor %}
+          </div>
+          {% for col in columns %}
+          <div class="agenda-day{% if col.is_today %} is-today{% endif %}" style="height: {{ grid_height }};">
+            {% for style in col.closed_blocks %}
+            <div class="agenda-closed" style="{{ style }}"></div>
+            {% endfor %}
+            {% if col.off %}
+            <div class="agenda-off-label">🌴 {{ col.off.reason or 'Día libre' }}</div>
+            {% endif %}
+            {% for it in col.appts %}
+            {% set a = it.a %}
+            {% set tip = a.start_time ~ '–' ~ a.end_time ~ ' · ' ~ a.patient_name ~ ' · ' ~ a.service_name ~ (' · Tel. ' ~ a.patient_phone if a.patient_phone else '') ~ (' · ' ~ a.notes if a.notes else '') %}
+            {% if a.patient_id %}
+            <a class="agenda-appt svc-{{ it.color }}{% if it.short %} is-short{% endif %}{% if it.past %} is-past{% endif %}"
+               style="{{ it.style }}" title="{{ tip }}"
+               href="{{ url_for('admin_patient_profile', patient_id=a.patient_id) }}">
+            {% else %}
+            <div class="agenda-appt svc-{{ it.color }}{% if it.short %} is-short{% endif %}{% if it.past %} is-past{% endif %}"
+                 style="{{ it.style }}" title="{{ tip }}">
+            {% endif %}
+              <span class="agenda-appt-time">{{ a.start_time }}</span>
+              <span class="agenda-appt-name">{{ a.patient_name }}</span>
+              <span class="agenda-appt-svc">{{ a.service_name }}</span>
+            {% if a.patient_id %}</a>{% else %}</div>{% endif %}
+            {% endfor %}
+            {% if col.now_style %}
+            <div class="agenda-now" style="{{ col.now_style }}"></div>
+            {% endif %}
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+
+      <div class="agenda-legend">
+        {% for s in services %}
+        <span class="agenda-legend-item"><span class="agenda-swatch svc-{{ loop.index0 % 6 }}"></span>{{ s.name }}</span>
+        {% endfor %}
+        <span class="agenda-legend-item"><span class="agenda-swatch agenda-swatch-closed"></span>Fuera de horario</span>
+      </div>
+      <p class="agenda-hint">Toca una cita para abrir la ficha del paciente. Para agendar, entra a la ficha del paciente y usa “Agendar cita”.</p>
+    </div>
+  </main>
+  <script>
+    // En el celular la semana no cabe: se recorre sola hasta el día de hoy.
+    (function () {
+      var scroller = document.querySelector(".agenda-scroll");
+      var today = document.querySelector(".agenda-dayhead.is-today");
+      if (scroller && today && scroller.scrollWidth > scroller.clientWidth) {
+        scroller.scrollLeft = today.getBoundingClientRect().left - scroller.getBoundingClientRect().left - 56;
+      }
+    })();
+  </script>
+</body>
+</html>
