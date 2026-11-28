@@ -31,7 +31,7 @@ def send_due_reminders():
         ok = email_utils.send_reminder_email(appointment, email_utils.manage_url(appointment["manage_token"]))
         # Sin correo configurado se marca igual, para no repetir el aviso en
         # consola cada 10 minutos. Si el envío real falló, se reintenta.
-        if ok or not email_utils.is_email_configured():
+        if ok or not email_utils.can_send(appointment):
             with database.get_connection() as conn:
                 database.mark_reminder_sent(conn, appointment["id"], timeutil.now_str())
             sent += ok

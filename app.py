@@ -25,6 +25,7 @@ import email_utils
 import calendar_utils
 import clinical_history_pdf
 import jobs
+import mail_secrets
 import timeutil
 
 app = Flask(__name__)
@@ -283,6 +284,7 @@ def api_crear_cita():
         "patient_phone": phone,
         "service_name": service["name"],
         "doctor_name": doctor["name"],
+        "doctor_email": doctor["email"],
         "appointment_date": target_date.isoformat(),
         "start_time": start_str,
         "end_time": end_str,
@@ -528,7 +530,7 @@ def admin_dashboard():
         doctor=doctor,
         upcoming=upcoming,
         past=past,
-        email_configured=email_utils.is_email_configured(),
+        email_configured=bool(email_utils.doctor_sender(doctor) or email_utils.is_email_configured()),
         calendar_configured=calendar_utils.is_calendar_configured(doctor["google_calendar_id"]),
     )
 
@@ -547,6 +549,7 @@ def admin_cancel(appointment_id):
     if appointment["status"] == "confirmed" and appointment["patient_email"]:
         notice = dict(appointment)
         notice["doctor_name"] = doctor["name"]
+        notice["doctor_email"] = doctor["email"]
         email_utils.send_cancellation_email(notice)
         flash(f"Cita cancelada. Se le avisó por correo a {appointment['patient_name']}.")
     else:
@@ -612,6 +615,25 @@ def admin_profile():
                 else:
                     database.update_doctor_password(conn, doctor["id"], generate_password_hash(new))
                     flash("Contraseña actualizada.")
+            elif action == "email":
+                smtp_user = (request.form.get("smtp_user") or "").strip().lower()
+                app_password = "".join((request.form.get("smtp_password") or "").split())
+                if not smtp_user or "@" not in smtp_user:
+                    flash("Escribe tu correo de Gmail.")
+                elif len(app_password) != 16:
+                    flash("La contraseña de aplicación debe tener 16 letras (Google la muestra en 4 grupos de 4).")
+                else:
+                    error = email_utils.check_gmail_login(smtp_user, app_password)
+                    if error:
+                        flash(error)
+                    else:
+                        database.set_doctor_smtp(conn, doctor["id"], smtp_user, mail_secrets.encrypt(app_password))
+                        flash(f"¡Listo! Los correos a tus pacientes ahora salen de {smtp_user}.")
+                return redirect(url_for("admin_profile") + "#correo")
+            elif action == "email_remove":
+                database.set_doctor_smtp(conn, doctor["id"], None, None)
+                flash("Se desconectó tu correo.")
+                return redirect(url_for("admin_profile") + "#correo")
             elif action == "hours":
                 error = _save_weekly_hours(conn, doctor["id"], request.form)
                 flash(error or "Horario guardado. Los pacientes ya solo pueden agendar en estos horarios.")
@@ -647,6 +669,9 @@ def admin_profile():
         clinic=config.CLINIC,
         doctor=doctor,
         service_account_configured=bool(config.GOOGLE_SERVICE_ACCOUNT_FILE),
+        email_connected=email_utils.doctor_sender(doctor) is not None,
+        email_broken=bool(doctor["smtp_user"]) and email_utils.doctor_sender(doctor) is None,
+        clinic_email_configured=email_utils.is_email_configured(),
         weekly_hours=weekly_hours,
         has_custom_hours=has_custom_hours,
         time_off=time_off,
@@ -772,6 +797,7 @@ def admin_new_appointment(patient_id):
             "patient_phone": patient["phone"] or "",
             "service_name": service["name"],
             "doctor_name": doctor["name"],
+            "doctor_email": doctor["email"],
             "appointment_date": target_date.isoformat(),
             "start_time": start_str,
             "end_time": end_str,
@@ -851,6 +877,7 @@ def admin_checkin():
             "patient_phone": phone or "",
             "service_name": service["name"],
             "doctor_name": doctor["name"],
+            "doctor_email": doctor["email"],
             "appointment_date": now.date().isoformat(),
             "start_time": start_str,
             "end_time": end_str,

@@ -5,3 +5,4 @@ google-auth==2.35.0
 PyMuPDF==1.28.0
 waitress==3.0.2
 tzdata==2026.6
+cryptography==44.0.0

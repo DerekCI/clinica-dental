@@ -29,9 +29,9 @@
       {% endwith %}
       {% if not email_configured %}
       <div class="flash flash-info">
-        El envío de correos de confirmación no está configurado todavía. Las citas se están
-        guardando con normalidad, pero los pacientes no reciben el correo automático. Revisa el README
-        para activarlo.
+        Todavía no conectas tu correo, así que tus pacientes no reciben la confirmación ni el
+        recordatorio de su cita (las citas sí se guardan). Conéctalo en
+        <a href="{{ url_for('admin_profile') }}#correo">Mi perfil</a>.
       </div>
       {% endif %}
       {% if not calendar_configured %}

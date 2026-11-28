@@ -152,6 +152,14 @@ def _migrate(conn):
     if "reminder_sent_at" not in cols:
         conn.execute("ALTER TABLE appointments ADD COLUMN reminder_sent_at TEXT")
 
+    doctor_cols = [row["name"] for row in conn.execute("PRAGMA table_info(doctors)")]
+    if "smtp_user" not in doctor_cols:
+        # Gmail propio de cada doctora para mandar los correos a sus pacientes.
+        conn.execute("ALTER TABLE doctors ADD COLUMN smtp_user TEXT")
+    if "smtp_password_enc" not in doctor_cols:
+        # Contraseña de aplicación de Gmail, cifrada (ver mail_secrets.py).
+        conn.execute("ALTER TABLE doctors ADD COLUMN smtp_password_enc TEXT")
+
     email_col = next(
         (row for row in conn.execute("PRAGMA table_info(patients)") if row["name"] == "email"),
         None,
@@ -291,6 +299,14 @@ def create_doctor(conn, name, email, password_hash, google_calendar_id=None):
 
 def get_doctor(conn, doctor_id):
     return conn.execute("SELECT * FROM doctors WHERE id = ?", (doctor_id,)).fetchone()
+
+
+def set_doctor_smtp(conn, doctor_id, smtp_user, smtp_password_enc):
+    """Guarda (o quita, con None) el Gmail con el que la doctora manda correos."""
+    conn.execute(
+        "UPDATE doctors SET smtp_user = ?, smtp_password_enc = ? WHERE id = ?",
+        (smtp_user, smtp_password_enc, doctor_id),
+    )
 
 
 def get_doctor_by_email(conn, email):
@@ -465,7 +481,7 @@ def get_appointment(conn, appointment_id):
 
 def get_appointment_by_token(conn, token):
     return conn.execute(
-        "SELECT appointments.*, doctors.name AS doctor_name, "
+        "SELECT appointments.*, doctors.name AS doctor_name, doctors.email AS doctor_email, "
         "doctors.google_calendar_id AS doctor_calendar_id FROM appointments "
         "LEFT JOIN doctors ON doctors.id = appointments.doctor_id "
         "WHERE manage_token = ?",
@@ -477,7 +493,8 @@ def get_appointments_needing_reminder(conn, from_str, until_str):
     """Citas confirmadas con correo, sin recordatorio enviado, que empiezan
     entre from_str y until_str ('YYYY-MM-DD HH:MM', hora de la clínica)."""
     return conn.execute(
-        "SELECT appointments.*, doctors.name AS doctor_name FROM appointments "
+        "SELECT appointments.*, doctors.name AS doctor_name, doctors.email AS doctor_email "
+        "FROM appointments "
         "LEFT JOIN doctors ON doctors.id = appointments.doctor_id "
         "WHERE status = 'confirmed' AND reminder_sent_at IS NULL "
         "AND patient_email != '' "

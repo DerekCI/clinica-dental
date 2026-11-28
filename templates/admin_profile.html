@@ -101,6 +101,48 @@
         <button type="submit" class="btn btn-primary">Agregar días libres</button>
       </form>
 
+      <h2 id="correo" style="margin-top: 40px;">Correo a mis pacientes</h2>
+      {% if email_connected %}
+      <p class="hero-sub">
+        Los correos a tus pacientes (confirmación, recordatorio, cambios y cancelaciones) salen de
+        <strong>{{ doctor.smtp_user }}</strong>. Si un paciente contesta, la respuesta te llega ahí.
+      </p>
+      <form method="post" onsubmit="return confirm('¿Desconectar tu correo? Tus pacientes dejarán de recibir correos tuyos.');">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="action" value="email_remove">
+        <button type="submit" class="btn btn-sm btn-danger">Desconectar mi correo</button>
+      </form>
+      <p class="slots-empty" style="margin-top: 16px;">¿Cambiaste de cuenta o de contraseña? Vuelve a conectarlo aquí abajo.</p>
+      {% else %}
+      {% if email_broken %}
+      <div class="flash flash-info">Tu correo dejó de funcionar en la app. Vuelve a conectarlo con una contraseña de aplicación nueva.</div>
+      {% endif %}
+      <p class="hero-sub">
+        Conecta tu Gmail para que los correos a tus pacientes salgan de tu cuenta.
+        {% if clinic_email_configured %}Mientras no lo conectes, salen del correo general de la clínica.
+        {% else %}Mientras no lo conectes, tus pacientes no reciben correos.{% endif %}
+      </p>
+      <ol class="hero-sub" style="font-size: 0.95rem;">
+        <li>Activa la <a href="https://myaccount.google.com/signinoptions/twosv" target="_blank" rel="noopener">verificación en 2 pasos</a> de tu Gmail (si ya la tienes, sáltate este paso).</li>
+        <li>Entra a <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">contraseñas de aplicación</a>, escribe "Clínica" y da clic en <strong>Crear</strong>.</li>
+        <li>Copia las 16 letras que te muestra Google y pégalas aquí abajo.</li>
+      </ol>
+      <p class="slots-empty">No es tu contraseña normal de Gmail: solo sirve para mandar correos y la puedes borrar cuando quieras desde tu cuenta de Google.</p>
+      {% endif %}
+      <form method="post" class="booking-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="action" value="email">
+        <label>
+          Mi Gmail
+          <input type="email" name="smtp_user" value="{{ doctor.smtp_user or doctor.email }}" required>
+        </label>
+        <label>
+          Contraseña de aplicación (16 letras)
+          <input type="password" name="smtp_password" autocomplete="new-password" placeholder="abcd efgh ijkl mnop" required>
+        </label>
+        <button type="submit" class="btn btn-primary">{% if email_connected %}Volver a conectar{% else %}Conectar mi correo{% endif %}</button>
+      </form>
+
       <h2 style="margin-top: 40px;">Mi Google Calendar</h2>
       {% if not service_account_configured %}
       <p class="slots-empty">

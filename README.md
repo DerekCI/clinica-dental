@@ -163,19 +163,22 @@ Calendar conectado, el evento se mueve o se borra automáticamente.
 
 ## Configurar el correo
 
-Por defecto, los correos se registran solo en la consola del
-servidor (no se envían de verdad) para que puedas probar todo sin necesitar
-credenciales. El sitio y el guardado de citas funcionan igual sin esto.
+**Cada doctora conecta su propio Gmail** en *Mi perfil → Correo a mis pacientes*.
+Los correos de sus citas (confirmación, recordatorio, cambio y cancelación)
+salen de su cuenta, con su nombre, y si el paciente contesta le llega a ella.
 
-Para activar el envío real:
+Para conectarlo necesita una
+["contraseña de aplicación"](https://myaccount.google.com/apppasswords) de 16
+letras (requiere tener la verificación en 2 pasos activada). La app prueba la
+contraseña con Gmail antes de guardarla y la guarda cifrada con la clave
+secreta de la app (`DATA_DIR/secret_key`). Si esa clave se pierde o cambia, la
+app avisa en *Mi perfil* y la doctora solo tiene que volver a conectarlo.
 
-1. Copia `.env.example` a `.env`.
-2. Rellena `SMTP_HOST`, `SMTP_USER`, `SMTP_PASSWORD`, etc. Con Gmail, crea una
-   ["contraseña de aplicación"](https://myaccount.google.com/apppasswords) en
-   vez de usar tu contraseña normal, y usa `smtp.gmail.com` puerto `587`.
-3. Reinicia el servidor (`python app.py`).
-
-El panel `/admin` muestra un aviso mientras el correo no esté configurado.
+Mientras una doctora no conecte su correo, sus pacientes no reciben correos
+(las citas se guardan igual y el contenido queda en la consola del servidor).
+Opcionalmente puedes poner en `.env` una cuenta general de la clínica
+(`SMTP_HOST`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`) que se usa solo para
+esas doctoras, con "responder a" la doctora de la cita.
 
 ## Conectar Google Calendar
 
