@@ -19,6 +19,7 @@
       {% for s in services %}
       <div class="card">
         <h3>{{ s.name }}</h3>
+        {% if s.price_label %}<span class="price-tag">{{ s.price_label }}</span>{% endif %}
         <p>{{ s.description }}</p>
         <span class="badge">{{ s.duration_minutes }} min</span>
       </div>

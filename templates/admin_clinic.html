@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Clínica — {{ clinic.name }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <span class="brand">🦷 {{ clinic.name }} — Panel de {{ doctor.name }}</span>
+      <nav class="main-nav">
+        <a href="{{ url_for('admin_agenda') }}">Agenda</a>
+        <a href="{{ url_for('admin_dashboard') }}">Citas</a>
+        <a href="{{ url_for('admin_patients') }}">Pacientes</a>
+        <a href="{{ url_for('admin_profile') }}">Mi perfil</a>
+        <a href="{{ url_for('admin_logout') }}">Cerrar sesión</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="section">
+    <div class="container narrow clinic-settings">
+      <h1>Clínica</h1>
+      <p class="hero-sub">
+        Lo que cambies aquí se ve al instante en el sitio, en la página para agendar y en los
+        correos a los pacientes. <a href="{{ url_for('home') }}" target="_blank" rel="noopener">Ver el sitio ↗</a>
+      </p>
+
+      {% with messages = get_flashed_messages() %}
+        {% if messages %}
+          {% for message in messages %}
+            <div class="flash">{{ message }}</div>
+          {% endfor %}
+        {% endif %}
+      {% endwith %}
+
+      <nav class="settings-tabs">
+        <a href="#datos">Datos</a>
+        <a href="#servicios">Servicios</a>
+        <a href="#horario">Horario</a>
+      </nav>
+
+      <!-- ---------------- Datos ---------------- -->
+      <h2 id="datos">Datos de la clínica</h2>
+      <form method="post" class="booking-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="action" value="info">
+        <label>
+          Nombre de la clínica
+          <input type="text" name="name" value="{{ clinic.name }}" required>
+        </label>
+        <label>
+          Frase de la página de inicio
+          <input type="text" name="tagline" value="{{ clinic.tagline }}" placeholder="Tu sonrisa, nuestra prioridad">
+        </label>
+        <div class="form-row">
+          <label>
+            Teléfono
+            <input type="tel" name="phone" value="{{ clinic.phone }}" placeholder="55 1234 5678">
+          </label>
+          <label>
+            WhatsApp
+            <input type="tel" name="whatsapp" value="{{ clinic.whatsapp }}" placeholder="+525512345678">
+          </label>
+        </div>
+        <label>
+          Correo de contacto
+          <input type="email" name="email" value="{{ clinic.email }}">
+        </label>
+        <label>
+          Dirección
+          <input type="text" name="address" value="{{ clinic.address }}">
+        </label>
+        <label>
+          Instagram (link)
+          <input type="url" name="instagram" value="{{ clinic.instagram }}" placeholder="https://instagram.com/...">
+        </label>
+        <button type="submit" class="btn btn-primary">Guardar datos</button>
+      </form>
+
+      <!-- ---------------- Servicios ---------------- -->
+      <h2 id="servicios" style="margin-top: 48px;">Servicios</h2>
+      <p class="hero-sub">
+        La duración es el tiempo que se aparta en la agenda. Si la cambias, solo aplica a las citas
+        nuevas. Ocultar un servicio lo quita de la página para agendar sin borrar las citas que ya tenía.
+      </p>
+
+      <div class="service-list">
+        {% for s in services %}
+        <div class="service-item{% if not s.active %} is-hidden{% endif %}" id="servicio-{{ s.id }}">
+          <div class="service-item-head">
+            <span class="service-item-title">
+              {{ s.name }}
+              {% if not s.active %}<span class="badge badge-muted">Oculto</span>{% endif %}
+            </span>
+            <span class="service-item-meta">{{ s.duration_minutes }} min{% if s.price_label %} · {{ s.price_label }}{% endif %}</span>
+            <span class="service-item-move">
+              <form method="post">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="service_id" value="{{ s.id }}">
+                <button type="submit" name="action" value="service_up" class="icon-btn" title="Subir" {{ "disabled" if loop.first }}>↑</button>
+                <button type="submit" name="action" value="service_down" class="icon-btn" title="Bajar" {{ "disabled" if loop.last }}>↓</button>
+              </form>
+            </span>
+          </div>
+          <details>
+            <summary>Editar</summary>
+            <form method="post" class="booking-form service-form">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="service_id" value="{{ s.id }}">
+              <label>
+                Nombre
+                <input type="text" name="name" value="{{ s.name }}" required>
+              </label>
+              <div class="form-row">
+                <label>
+                  Duración
+                  <select name="duration_minutes">
+                    {% for d in durations %}
+                    <option value="{{ d }}" {{ "selected" if d == s.duration_minutes }}>{{ d }} min</option>
+                    {% endfor %}
+                  </select>
+                </label>
+                <label>
+                  Precio (pesos)
+                  <input type="text" inputmode="numeric" name="price" value="{{ s.price if s.price is not none else '' }}" placeholder="Sin precio">
+                </label>
+              </div>
+              <label class="checkbox-label">
+                <input type="checkbox" name="price_from" value="1" {{ "checked" if s.price_from }}>
+                Mostrar como “Desde $…” (el precio final depende del caso)
+              </label>
+              <label>
+                Descripción
+                <textarea name="description" rows="2">{{ s.description }}</textarea>
+              </label>
+              <div class="service-actions">
+                <button type="submit" name="action" value="service_save" class="btn btn-primary btn-sm">Guardar</button>
+                {% if s.active %}
+                <button type="submit" name="action" value="service_hide" class="btn btn-sm btn-outline"
+                        formnovalidate onclick="return confirm('¿Ocultar {{ s.name }}? Ya no se podrá agendar.');">Ocultar</button>
+                {% else %}
+                <button type="submit" name="action" value="service_show" class="btn btn-sm btn-outline" formnovalidate>Mostrar otra vez</button>
+                {% endif %}
+              </div>
+            </form>
+          </details>
+        </div>
+        {% endfor %}
+      </div>
+
+      <details class="service-add" {{ "open" if not services }}>
+        <summary class="btn btn-sm btn-outline">+ Agregar servicio</summary>
+        <form method="post" class="booking-form service-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="action" value="service_add">
+          <label>
+            Nombre
+            <input type="text" name="name" placeholder="Ej. Resina, Extracción, Endodoncia" required>
+          </label>
+          <div class="form-row">
+            <label>
+              Duración
+              <select name="duration_minutes">
+                {% for d in durations %}
+                <option value="{{ d }}" {{ "selected" if d == 30 }}>{{ d }} min</option>
+                {% endfor %}
+              </select>
+            </label>
+            <label>
+              Precio (pesos)
+              <input type="text" inputmode="numeric" name="price" placeholder="Sin precio">
+            </label>
+          </div>
+          <label class="checkbox-label">
+            <input type="checkbox" name="price_from" value="1">
+            Mostrar como “Desde $…”
+          </label>
+          <label>
+            Descripción
+            <textarea name="description" rows="2" placeholder="Una línea que explique el servicio"></textarea>
+          </label>
+          <button type="submit" class="btn btn-primary">Agregar servicio</button>
+        </form>
+      </details>
+
+      <!-- ---------------- Horario ---------------- -->
+      <h2 id="horario" style="margin-top: 48px;">Horario de la clínica</h2>
+      <p class="hero-sub">
+        Es el horario que aparece en la página de inicio y el que se usa para agendar con las doctoras
+        que no han puesto su propio horario en “Mi perfil”.
+      </p>
+      <form method="post" class="booking-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="action" value="hours">
+        <div class="table-wrap" style="margin-bottom: 0;">
+          <table class="admin-table schedule-table">
+            <thead><tr><th>Día</th><th>Abre</th><th>Desde</th><th>Hasta</th></tr></thead>
+            <tbody>
+              {% for row in hours_rows %}
+              <tr>
+                <td>{{ row.label }}</td>
+                <td><input type="checkbox" name="dia_{{ row.weekday }}" value="1" {{ "checked" if row.enabled else "" }}></td>
+                <td><input type="time" name="desde_{{ row.weekday }}" value="{{ row.open }}" step="1800"></td>
+                <td><input type="time" name="hasta_{{ row.weekday }}" value="{{ row.close }}" step="1800"></td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        <button type="submit" class="btn btn-primary">Guardar horario</button>
+      </form>
+    </div>
+  </main>
+</body>
+</html>

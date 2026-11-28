@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import secrets
@@ -98,7 +99,7 @@ CREATE TABLE IF NOT EXISTS appointments (
 );
 
 -- Horario semanal propio de cada doctora. Si una doctora no tiene filas
--- aquí, se usa config.BUSINESS_HOURS. open_time NULL = no trabaja ese día.
+-- aquí, se usa el horario general de la clínica. open_time NULL = no trabaja ese día.
 CREATE TABLE IF NOT EXISTS doctor_hours (
     doctor_id INTEGER NOT NULL REFERENCES doctors(id) ON DELETE CASCADE,
     weekday INTEGER NOT NULL,
@@ -115,6 +116,26 @@ CREATE TABLE IF NOT EXISTS doctor_time_off (
     end_date TEXT NOT NULL,
     reason TEXT DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
+-- Datos de la clínica editables desde el panel (clave -> JSON). Se llenan la
+-- primera vez con lo que hay en config.py.
+CREATE TABLE IF NOT EXISTS clinic_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+-- Servicios que se pueden agendar. active = 0: oculto (no se puede agendar,
+-- pero las citas viejas lo conservan). price en pesos, NULL = sin precio.
+CREATE TABLE IF NOT EXISTS services (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    duration_minutes INTEGER NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    price INTEGER,
+    price_from INTEGER NOT NULL DEFAULT 0,
+    active INTEGER NOT NULL DEFAULT 1,
+    sort_order INTEGER NOT NULL DEFAULT 0
 );
 """
 
@@ -136,6 +157,31 @@ def init_db():
         conn.executescript(TABLES_SCHEMA)
         _migrate(conn)
         conn.executescript(INDEXES_SCHEMA)
+        _seed_clinic_settings(conn)
+
+
+def _seed_clinic_settings(conn):
+    """La primera vez copia los datos de config.py a la base de datos; desde
+    entonces se editan en el panel (página "Clínica")."""
+    if not conn.execute("SELECT 1 FROM clinic_settings WHERE key = 'clinic'").fetchone():
+        conn.execute(
+            "INSERT INTO clinic_settings (key, value) VALUES ('clinic', ?)",
+            (json.dumps(config.CLINIC, ensure_ascii=False),),
+        )
+    if not conn.execute("SELECT 1 FROM clinic_settings WHERE key = 'business_hours'").fetchone():
+        hours = {str(k): list(v) if v else None for k, v in config.BUSINESS_HOURS.items()}
+        conn.execute(
+            "INSERT INTO clinic_settings (key, value) VALUES ('business_hours', ?)",
+            (json.dumps(hours),),
+        )
+    if not conn.execute("SELECT 1 FROM services LIMIT 1").fetchone():
+        for i, s in enumerate(config.SERVICES):
+            conn.execute(
+                "INSERT INTO services (id, name, duration_minutes, description, price, price_from, sort_order) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (s["id"], s["name"], s["duration_minutes"], s.get("description", ""),
+                 s.get("price"), 1 if s.get("price_from") else 0, i),
+            )
 
 
 def _migrate(conn):

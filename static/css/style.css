@@ -499,3 +499,73 @@ a.agenda-appt:hover { box-shadow: 0 4px 12px rgba(15, 23, 42, 0.14); transform: 
 .agenda-corner { z-index: 6; }
 .agenda-hours { z-index: 5; border-right: 1px solid var(--border); }
 .agenda-day:nth-child(2 of .agenda-day) { border-left: none; }
+
+/* ---------- Página "Clínica" ---------- */
+.settings-tabs {
+  display: flex;
+  gap: 8px;
+  margin: 8px 0 28px;
+  flex-wrap: wrap;
+}
+.settings-tabs a {
+  padding: 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  text-decoration: none;
+  color: var(--ink);
+  font-size: 0.9rem;
+}
+.settings-tabs a:hover { border-color: var(--teal); color: var(--teal); }
+.clinic-settings h2 { scroll-margin-top: 80px; }
+.form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+@media (max-width: 640px) { .form-row { grid-template-columns: 1fr; } }
+.booking-form .checkbox-label {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  font-weight: 400;
+}
+.booking-form .checkbox-label input { width: 18px; height: 18px; padding: 0; }
+.btn-outline { background: #fff; color: var(--ink); border: 1px solid var(--border); }
+.btn-outline:hover { border-color: var(--teal); color: var(--teal); }
+
+.service-list { display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px; }
+.service-item {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px 16px;
+  background: #fff;
+  scroll-margin-top: 80px;
+}
+.service-item.is-hidden { background: #fafafa; }
+.service-item.is-hidden .service-item-title { color: var(--muted); }
+.service-item-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.service-item-title { font-weight: 600; flex: 1 1 200px; display: flex; align-items: center; gap: 8px; }
+.service-item-meta { color: var(--muted); font-size: 0.9rem; }
+.service-item-move form { display: flex; gap: 4px; }
+.icon-btn {
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+  cursor: pointer;
+  font-size: 0.9rem;
+  color: var(--ink);
+}
+.icon-btn:hover:not(:disabled) { border-color: var(--teal); color: var(--teal); }
+.icon-btn:disabled { opacity: 0.35; cursor: default; }
+.service-item details summary {
+  cursor: pointer;
+  color: var(--teal);
+  font-size: 0.9rem;
+  margin-top: 6px;
+  width: fit-content;
+}
+.service-form { margin-top: 12px; }
+.service-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.service-add > summary { list-style: none; cursor: pointer; }
+.service-add > summary::-webkit-details-marker { display: none; }
+.service-add[open] > summary { margin-bottom: 4px; }
+
+.price-tag { display: block; font-weight: 700; color: var(--ink); margin: -4px 0 10px; }

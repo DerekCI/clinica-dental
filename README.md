@@ -133,17 +133,30 @@ reciben un correo al cancelarse).
 
 ## Personalizar la clínica
 
-Todo el contenido (nombre, teléfono, dirección, horarios y servicios) vive en
-[`config.py`](config.py). Edita los diccionarios `CLINIC`, `BUSINESS_HOURS`,
-`HOURS_DISPLAY` y `SERVICES` — no hay que tocar el resto del código.
+Los datos de la clínica (nombre, frase, teléfono, WhatsApp, correo, dirección,
+Instagram), los **servicios** (nombre, duración, precio, descripción, orden,
+ocultar/mostrar) y el **horario general** se editan desde el panel, en la
+página **Clínica**. Cualquiera de las doctoras puede cambiarlos y se ven al
+instante en el sitio, en la página para agendar y en los correos.
 
-- `BUSINESS_HOURS` controla qué días y en qué horario se pueden agendar citas
-  (0 = lunes … 6 = domingo, `None` = cerrado).
-- `SERVICES` controla el menú de servicios y cuánto dura cada uno (la
-  duración se usa para calcular los horarios disponibles).
-- `SLOT_INTERVAL_MINUTES`, `BOOKING_WINDOW_DAYS` y `MIN_LEAD_MINUTES` ajustan
-  cada cuánto se ofrecen horarios, hasta cuántos días a futuro se puede
-  agendar, y el mínimo de anticipación requerido.
+- La duración de cada servicio es lo que se aparta en la agenda. Cambiarla solo
+  afecta a las citas nuevas.
+- Un servicio oculto ya no se puede agendar, pero las citas que ya tenía lo
+  conservan (y se pueden reagendar).
+- Si un servicio tiene precio, se muestra en la página de inicio y al agendar
+  ("$500", o "Desde $500" si se marca así).
+- El texto del horario en la página de inicio se arma solo a partir del
+  horario general. Cada doctora puede tener además su propio horario en
+  *Mi perfil*.
+
+Estos datos se guardan en la base de datos (y entran en el respaldo diario). La
+primera vez que arranca la app se copian de `CLINIC`, `BUSINESS_HOURS` y
+`SERVICES` en [`config.py`](config.py); después de eso, cambiar `config.py` ya
+no tiene efecto sobre ellos.
+
+`SLOT_INTERVAL_MINUTES`, `BOOKING_WINDOW_DAYS` y `MIN_LEAD_MINUTES` (en
+`config.py`) ajustan cada cuánto se ofrecen horarios, hasta cuántos días a
+futuro se puede agendar, y el mínimo de anticipación requerido.
 
 ## Correos a los pacientes
 

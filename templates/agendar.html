@@ -23,7 +23,7 @@
         <select name="servicio" id="servicio" required>
           <option value="" disabled selected>Selecciona un servicio</option>
           {% for s in services %}
-          <option value="{{ s.id }}">{{ s.name }} ({{ s.duration_minutes }} min)</option>
+          <option value="{{ s.id }}">{{ s.name }} ({{ s.duration_minutes }} min{% if s.price_label %} · {{ s.price_label }}{% endif %})</option>
           {% endfor %}
         </select>
       </label>

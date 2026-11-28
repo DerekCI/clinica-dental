@@ -23,6 +23,7 @@ import config
 import database
 import email_utils
 import calendar_utils
+import clinic_settings
 import clinical_history_pdf
 import jobs
 import mail_secrets
@@ -86,8 +87,8 @@ def csrf_protect():
 # ---------------------------------------------------------------------------
 # Helpers de disponibilidad
 # ---------------------------------------------------------------------------
-def get_service(service_id):
-    return next((s for s in config.SERVICES if s["id"] == service_id), None)
+def get_service(service_id, include_hidden=False):
+    return clinic_settings.get_service(service_id, include_hidden)
 
 
 def parse_hm(hm_str):
@@ -111,7 +112,7 @@ def hours_for(conn, doctor_id, weekday):
     custom = database.get_doctor_hours(conn, doctor_id)
     if custom:
         return custom.get(weekday)
-    return config.BUSINESS_HOURS.get(weekday)
+    return clinic_settings.business_hours(conn).get(weekday)
 
 
 def compute_slots(target_date, duration_minutes, doctor_id, exclude_appointment_id=None):
@@ -183,9 +184,9 @@ def appointment_start(appointment):
 def home():
     return render_template(
         "index.html",
-        clinic=config.CLINIC,
-        services=config.SERVICES,
-        hours=config.HOURS_DISPLAY,
+        clinic=clinic_settings.clinic(),
+        services=clinic_settings.services(),
+        hours=clinic_settings.hours_display(),
     )
 
 
@@ -196,8 +197,8 @@ def agendar():
         doctors = database.list_doctors(conn)
     return render_template(
         "agendar.html",
-        clinic=config.CLINIC,
-        services=config.SERVICES,
+        clinic=clinic_settings.clinic(),
+        services=clinic_settings.services(),
         doctors=doctors,
         min_date=min_date.isoformat(),
         max_date=max_date.isoformat(),
@@ -341,7 +342,7 @@ def _is_changeable(appointment):
 @app.route("/cita/<token>")
 def cita(token):
     appointment = _load_cita(token)
-    context = {"clinic": config.CLINIC, "appointment": appointment, "token": token}
+    context = {"clinic": clinic_settings.clinic(), "appointment": appointment, "token": token}
     if appointment:
         min_date, max_date = booking_window()
         context.update(
@@ -350,7 +351,7 @@ def cita(token):
             cancelled=appointment["status"] == "cancelled",
             past=appointment_start(appointment) <= timeutil.now(),
             changeable=_is_changeable(appointment),
-            service=get_service(appointment["service_id"]),
+            service=get_service(appointment["service_id"], include_hidden=True),
             min_date=min_date.isoformat(),
             max_date=max_date.isoformat(),
         )
@@ -383,7 +384,7 @@ def cita_reagendar(token):
         flash("Esta cita ya no se puede cambiar.")
         return redirect(url_for("cita", token=token))
 
-    service = get_service(appointment["service_id"])
+    service = get_service(appointment["service_id"], include_hidden=True)
     try:
         target_date = date.fromisoformat((request.form.get("fecha") or "").strip())
         start_time = parse_hm((request.form.get("hora") or "").strip())
@@ -466,7 +467,7 @@ def admin_login():
             _start_doctor_session(doctor["id"])
             return redirect(url_for("admin_dashboard"))
         flash("Correo o contraseña incorrectos.")
-    return render_template("admin_login.html", clinic=config.CLINIC)
+    return render_template("admin_login.html", clinic=clinic_settings.clinic())
 
 
 @app.route("/admin/invitacion/<token>", methods=["GET", "POST"])
@@ -476,7 +477,7 @@ def doctor_signup(token):
         invite = database.get_invite(conn, token)
 
     if not invite or invite["used_at"] or invite["expires_at"] < now_str:
-        return render_template("invite_invalid.html", clinic=config.CLINIC)
+        return render_template("invite_invalid.html", clinic=clinic_settings.clinic())
 
     if request.method == "POST":
         name = (request.form.get("name") or "").strip()
@@ -498,7 +499,7 @@ def doctor_signup(token):
 
         if error:
             flash(error)
-            return render_template("doctor_signup.html", clinic=config.CLINIC)
+            return render_template("doctor_signup.html", clinic=clinic_settings.clinic())
 
         with database.get_connection() as conn:
             doctor_id = database.create_doctor(conn, name, email, generate_password_hash(password))
@@ -507,7 +508,7 @@ def doctor_signup(token):
         _start_doctor_session(doctor_id)
         return redirect(url_for("admin_dashboard"))
 
-    return render_template("doctor_signup.html", clinic=config.CLINIC)
+    return render_template("doctor_signup.html", clinic=clinic_settings.clinic())
 
 
 @app.route("/admin/logout")
@@ -526,7 +527,7 @@ def admin_dashboard():
         past = database.get_past_appointments(conn, doctor["id"], now_str)
     return render_template(
         "admin_dashboard.html",
-        clinic=config.CLINIC,
+        clinic=clinic_settings.clinic(),
         doctor=doctor,
         upcoming=upcoming,
         past=past,
@@ -584,7 +585,8 @@ def admin_agenda():
         bottom = min(end_min, grid_end) - grid_start
         return f"top:{top * px:.0f}px;height:{max(bottom - top, 0) * px:.0f}px"
 
-    service_index = {s["id"]: i for i, s in enumerate(config.SERVICES)}
+    all_services = clinic_settings.services(include_hidden=True)
+    service_index = {s["id"]: i for i, s in enumerate(all_services)}
     now = timeutil.now()
     columns = []
     for d in days:
@@ -606,7 +608,7 @@ def admin_agenda():
                 "a": a,
                 "style": box(s_min, e_min),
                 "short": e_min - s_min < 40,
-                "color": service_index.get(a["service_id"], len(config.SERVICES)) % 6,
+                "color": service_index.get(a["service_id"], len(all_services)) % 6,
                 "past": (iso, a["end_time"]) < (now.date().isoformat(), now.strftime("%H:%M")),
             })
         now_style = None
@@ -639,7 +641,7 @@ def admin_agenda():
 
     return render_template(
         "admin_agenda.html",
-        clinic=config.CLINIC,
+        clinic=clinic_settings.clinic(),
         doctor=doctor,
         columns=columns,
         title=title,
@@ -653,7 +655,7 @@ def admin_agenda():
         prev_week=(monday - timedelta(days=7)).isoformat(),
         next_week=(monday + timedelta(days=7)).isoformat(),
         this_week=monday == today - timedelta(days=today.weekday()),
-        services=config.SERVICES,
+        services=all_services,
     )
 
 
@@ -693,7 +695,9 @@ def _weekly_hours_rows(conn, doctor_id):
     return rows
 
 
-def _save_weekly_hours(conn, doctor_id, form):
+def _parse_weekly_hours(form):
+    """Lee la tabla de horario (dia_N, desde_N, hasta_N). Devuelve
+    (horario, None) o (None, mensaje de error)."""
     hours = {}
     for weekday, label in enumerate(WEEKDAY_LABELS):
         if not form.get(f"dia_{weekday}"):
@@ -704,12 +708,127 @@ def _save_weekly_hours(conn, doctor_id, form):
         try:
             open_t, close_t = parse_hm(open_str), parse_hm(close_str)
         except ValueError:
-            return f"Revisa el horario del {label.lower()}."
+            return None, f"Revisa el horario del {label.lower()}."
         if open_t >= close_t:
-            return f"El {label.lower()} la hora de salida debe ser después de la de entrada."
+            return None, f"El {label.lower()} la hora de salida debe ser después de la de entrada."
         hours[weekday] = (open_t.strftime("%H:%M"), close_t.strftime("%H:%M"))
-    database.set_doctor_hours(conn, doctor_id, hours)
-    return None
+    return hours, None
+
+
+def _save_weekly_hours(conn, doctor_id, form):
+    hours, error = _parse_weekly_hours(form)
+    if not error:
+        database.set_doctor_hours(conn, doctor_id, hours)
+    return error
+
+
+SERVICE_DURATIONS = list(range(15, 181, 15))
+
+
+def _parse_service_form(form):
+    """Devuelve (datos, None) o (None, mensaje de error)."""
+    name = (form.get("name") or "").strip()
+    description = (form.get("description") or "").strip()
+    if not name:
+        return None, "El servicio necesita un nombre."
+    try:
+        duration = int(form.get("duration_minutes") or 0)
+    except ValueError:
+        duration = 0
+    if duration not in SERVICE_DURATIONS:
+        return None, "Elige una duración válida."
+    price_raw = (form.get("price") or "").replace("$", "").replace(",", "").strip()
+    price = None
+    if price_raw:
+        try:
+            price = int(float(price_raw))
+        except ValueError:
+            return None, f"El precio de \"{name}\" debe ser un número (ej. 500)."
+        if price < 0:
+            return None, "El precio no puede ser negativo."
+    return {
+        "name": name,
+        "duration": duration,
+        "description": description,
+        "price": price,
+        "price_from": bool(form.get("price_from")) and price is not None,
+    }, None
+
+
+@app.route("/admin/clinica", methods=["GET", "POST"])
+@admin_required
+def admin_clinic():
+    """Datos de la clínica, servicios y horario general. Cualquier doctora
+    puede editarlos; los cambios se ven al instante en el sitio."""
+    with database.get_connection() as conn:
+        doctor = database.get_doctor(conn, session["doctor_id"])
+        if request.method == "POST":
+            action = request.form.get("action")
+            anchor = ""
+            if action == "info":
+                if not (request.form.get("name") or "").strip():
+                    flash("La clínica necesita un nombre.")
+                else:
+                    clinic_settings.save_clinic(conn, request.form)
+                    flash("Datos de la clínica guardados.")
+                anchor = "#datos"
+            elif action == "hours":
+                hours, error = _parse_weekly_hours(request.form)
+                if error:
+                    flash(error)
+                else:
+                    clinic_settings.save_business_hours(conn, hours)
+                    flash("Horario de la clínica guardado.")
+                anchor = "#horario"
+            elif action in ("service_add", "service_save"):
+                data, error = _parse_service_form(request.form)
+                service_id = request.form.get("service_id")
+                if error:
+                    flash(error)
+                elif action == "service_add":
+                    service_id = clinic_settings.add_service(conn, **data)
+                    flash(f"Servicio \"{data['name']}\" agregado. Ya se puede agendar.")
+                else:
+                    clinic_settings.update_service(conn, service_id, **data)
+                    flash(f"Servicio \"{data['name']}\" guardado.")
+                anchor = f"#servicio-{service_id}" if service_id else "#servicios"
+            elif action in ("service_hide", "service_show"):
+                service_id = request.form.get("service_id")
+                active = action == "service_show"
+                if not active and len(clinic_settings.services(conn)) <= 1:
+                    flash("Debe quedar al menos un servicio visible para que los pacientes puedan agendar.")
+                else:
+                    clinic_settings.set_service_active(conn, service_id, active)
+                    flash("Servicio visible otra vez." if active else
+                          "Servicio oculto: ya no se puede agendar, pero las citas que ya tenía se conservan.")
+                anchor = f"#servicio-{service_id}"
+            elif action in ("service_up", "service_down"):
+                service_id = request.form.get("service_id")
+                clinic_settings.move_service(conn, service_id, -1 if action == "service_up" else 1)
+                anchor = f"#servicio-{service_id}"
+            return redirect(url_for("admin_clinic") + anchor)
+
+        clinic = clinic_settings.clinic(conn)
+        services = clinic_settings.services(conn, include_hidden=True)
+        hours = clinic_settings.business_hours(conn)
+    hours_rows = [
+        {
+            "weekday": wd,
+            "label": label,
+            "enabled": bool(hours.get(wd)),
+            "open": hours[wd][0] if hours.get(wd) else "09:00",
+            "close": hours[wd][1] if hours.get(wd) else "18:00",
+        }
+        for wd, label in enumerate(WEEKDAY_LABELS)
+    ]
+    return render_template(
+        "admin_clinic.html",
+        clinic=clinic,
+        doctor=doctor,
+        services=services,
+        durations=SERVICE_DURATIONS,
+        hours_rows=hours_rows,
+    )
 
 
 @app.route("/admin/perfil", methods=["GET", "POST"])
@@ -788,7 +907,7 @@ def admin_profile():
         time_off = database.list_time_off(conn, doctor["id"], today.isoformat())
     return render_template(
         "admin_profile.html",
-        clinic=config.CLINIC,
+        clinic=clinic_settings.clinic(),
         doctor=doctor,
         service_account_configured=bool(config.GOOGLE_SERVICE_ACCOUNT_FILE),
         email_connected=email_utils.doctor_sender(doctor) is not None,
@@ -816,7 +935,7 @@ def admin_delete_time_off(time_off_id):
 def admin_patients():
     with database.get_connection() as conn:
         patients = database.list_patients(conn)
-    return render_template("admin_patients.html", clinic=config.CLINIC, patients=patients)
+    return render_template("admin_patients.html", clinic=clinic_settings.clinic(), patients=patients)
 
 
 @app.route("/admin/pacientes/nuevo", methods=["GET", "POST"])
@@ -829,17 +948,17 @@ def admin_new_patient():
 
         if not name:
             flash("El nombre es obligatorio.")
-            return render_template("admin_new_patient.html", clinic=config.CLINIC)
+            return render_template("admin_new_patient.html", clinic=clinic_settings.clinic())
 
         with database.get_connection() as conn:
             if email and database.email_in_use(conn, email):
                 flash("Ya existe un paciente con ese correo.")
-                return render_template("admin_new_patient.html", clinic=config.CLINIC)
+                return render_template("admin_new_patient.html", clinic=clinic_settings.clinic())
             patient_id = database.create_manual_patient(conn, name, email, phone)
 
         return redirect(url_for("admin_patient_profile", patient_id=patient_id))
 
-    return render_template("admin_new_patient.html", clinic=config.CLINIC)
+    return render_template("admin_new_patient.html", clinic=clinic_settings.clinic())
 
 
 @app.route("/admin/pacientes/<int:patient_id>")
@@ -855,7 +974,7 @@ def admin_patient_profile(patient_id):
         documents = database.list_patient_documents(conn, patient_id)
     return render_template(
         "admin_patient_profile.html",
-        clinic=config.CLINIC,
+        clinic=clinic_settings.clinic(),
         patient=patient,
         appointments=appointments,
         notes=notes,
@@ -959,10 +1078,10 @@ def admin_new_appointment(patient_id):
     min_date, max_date = booking_window()
     return render_template(
         "admin_new_appointment.html",
-        clinic=config.CLINIC,
+        clinic=clinic_settings.clinic(),
         patient=patient,
         doctor=doctor,
-        services=config.SERVICES,
+        services=clinic_settings.services(),
         min_date=min_date.isoformat(),
         max_date=max_date.isoformat(),
     )
@@ -1040,10 +1159,10 @@ def admin_checkin():
             email_utils.send_confirmation_email(appointment_data)
 
         return render_template(
-            "admin_checkin_done.html", clinic=config.CLINIC, patient_name=name,
+            "admin_checkin_done.html", clinic=clinic_settings.clinic(), patient_name=name,
         )
 
-    return render_template("admin_checkin.html", clinic=config.CLINIC, services=config.SERVICES)
+    return render_template("admin_checkin.html", clinic=clinic_settings.clinic(), services=clinic_settings.services())
 
 
 # ---------------------------------------------------------------------------
@@ -1089,7 +1208,7 @@ def admin_clinical_history(patient_id):
 
     return render_template(
         "admin_clinical_history.html",
-        clinic=config.CLINIC,
+        clinic=clinic_settings.clinic(),
         patient=patient,
         history=history,
         next_expediente=next_expediente,

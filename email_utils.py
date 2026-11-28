@@ -3,6 +3,7 @@ import logging
 from email.message import EmailMessage
 from email.utils import formataddr
 
+import clinic_settings
 import config
 import database
 import mail_secrets
@@ -31,7 +32,7 @@ def doctor_sender(doctor):
     return {
         "host": GMAIL_HOST, "port": GMAIL_PORT, "tls": True,
         "user": doctor["smtp_user"], "password": password,
-        "from": formataddr((f"{doctor['name']} - {config.CLINIC['name']}", doctor["smtp_user"])),
+        "from": formataddr((f"{doctor['name']} - {clinic_settings.clinic()['name']}", doctor["smtp_user"])),
         "reply_to": None,
     }
 
@@ -42,7 +43,7 @@ def _clinic_sender(reply_to=None):
     return {
         "host": config.SMTP_HOST, "port": config.SMTP_PORT, "tls": config.SMTP_USE_TLS,
         "user": config.SMTP_USER, "password": config.SMTP_PASSWORD,
-        "from": formataddr((config.CLINIC["name"], config.SMTP_FROM)),
+        "from": formataddr((clinic_settings.clinic()["name"], config.SMTP_FROM)),
         "reply_to": reply_to,
     }
 
@@ -99,9 +100,9 @@ def _manage_text(link):
 
 def _footer():
     return (
-        f"Dirección: {config.CLINIC['address']}\n"
-        f"Teléfono: {config.CLINIC['phone']}\n\n"
-        f"{config.CLINIC['name']}"
+        f"Dirección: {clinic_settings.clinic()['address']}\n"
+        f"Teléfono: {clinic_settings.clinic()['phone']}\n\n"
+        f"{clinic_settings.clinic()['name']}"
     )
 
 
@@ -146,7 +147,7 @@ def send_confirmation_email(appointment, link=None):
         f"Tu cita ha sido confirmada:\n{_details(appointment)}\n\n"
         f"{_manage_text(link)}{_footer()}"
     )
-    return _send(appointment["patient_email"], f"Cita confirmada en {config.CLINIC['name']}", body, doctor_email=appointment.get("doctor_email"))
+    return _send(appointment["patient_email"], f"Cita confirmada en {clinic_settings.clinic()['name']}", body, doctor_email=appointment.get("doctor_email"))
 
 
 def send_reschedule_email(appointment, link=None):
@@ -155,7 +156,7 @@ def send_reschedule_email(appointment, link=None):
         f"Tu cita fue cambiada. Estos son los nuevos datos:\n{_details(appointment)}\n\n"
         f"{_manage_text(link)}{_footer()}"
     )
-    return _send(appointment["patient_email"], f"Tu cita en {config.CLINIC['name']} fue cambiada", body, doctor_email=appointment.get("doctor_email"))
+    return _send(appointment["patient_email"], f"Tu cita en {clinic_settings.clinic()['name']} fue cambiada", body, doctor_email=appointment.get("doctor_email"))
 
 
 def send_reminder_email(appointment, link=None):
@@ -164,7 +165,7 @@ def send_reminder_email(appointment, link=None):
         f"Te recordamos tu próxima cita:\n{_details(appointment)}\n\n"
         f"{_manage_text(link)}{_footer()}"
     )
-    return _send(appointment["patient_email"], f"Recordatorio de tu cita en {config.CLINIC['name']}", body, doctor_email=appointment.get("doctor_email"))
+    return _send(appointment["patient_email"], f"Recordatorio de tu cita en {clinic_settings.clinic()['name']}", body, doctor_email=appointment.get("doctor_email"))
 
 
 def send_cancellation_email(appointment):
@@ -173,7 +174,7 @@ def send_cancellation_email(appointment):
         f"Te avisamos que la clínica tuvo que cancelar tu cita:\n{_details(appointment)}\n\n"
         f"Lamentamos el inconveniente. Puedes agendar una nueva cita aquí:\n"
         f"{config.SITE_BASE_URL}/agendar\n"
-        f"o llamarnos al {config.CLINIC['phone']}.\n\n"
+        f"o llamarnos al {clinic_settings.clinic()['phone']}.\n\n"
         f"{_footer()}"
     )
-    return _send(appointment["patient_email"], f"Tu cita en {config.CLINIC['name']} fue cancelada", body, doctor_email=appointment.get("doctor_email"))
+    return _send(appointment["patient_email"], f"Tu cita en {clinic_settings.clinic()['name']} fue cancelada", body, doctor_email=appointment.get("doctor_email"))
